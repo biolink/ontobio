@@ -37,6 +37,8 @@ RDFS = Namespace("http://www.w3.org/2000/01/rdf-schema#")
 GOREL = Namespace("http://purl.obolibrary.org/obo/GOREL_")
 NCBITAXON = Namespace("http://purl.obolibrary.org/obo/NCBITaxon_")
 BIOLINK = Namespace("https://w3id.org/biolink/vocab/")
+# Model-level xsd:boolean tag marking a model as a Standard Annotations Editor (SAE) model; see geneontology/minerva#613
+ANNOTATION_EDITOR_SAE = LEGO["annotation-editor-sae"]
 
 # Stealing a lot of code for this from ontobio.rdfgen:
 # https://github.com/biolink/ontobio
@@ -256,6 +258,7 @@ class GoCamModel:
         if modelstate is None:
             modelstate = "development"
         self.declare_modelstate(modelstate)
+        self.declare_annotation_editor_sae()
         self.declare_model_dates()
 
     def write(self, filename, format='ttl'):
@@ -272,6 +275,10 @@ class GoCamModel:
 
     def declare_modelstate(self, modelstate: str):
         self.graph.add((self.writer.writer.base, URIRef("http://geneontology.org/lego/modelstate"), Literal(modelstate)))
+
+    def declare_annotation_editor_sae(self, value: bool = True):
+        # Literal(bool) is typed xsd:boolean; set() keeps at most one value per model
+        self.graph.set((self.writer.writer.base, ANNOTATION_EDITOR_SAE, Literal(value)))
 
     def declare_date(self, date: str = None, field: URIRef = None):
         # Could be updated to emit type xsd:dateTime
@@ -295,6 +302,7 @@ class GoCamModel:
         self.writer.emit_type(URIRef("http://purl.org/dc/elements/1.1/source"), OWL.AnnotationProperty)
         self.writer.emit_type(URIRef("http://purl.org/dc/terms/created"), OWL.AnnotationProperty)
         self.writer.emit_type(URIRef("http://purl.org/dc/terms/dateAccepted"), OWL.AnnotationProperty)
+        self.writer.emit_type(ANNOTATION_EDITOR_SAE, OWL.AnnotationProperty)
 
     def declare_class(self, class_id):
         if class_id not in self.classes:

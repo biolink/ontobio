@@ -1,5 +1,7 @@
 import pytest
 import datetime
+from rdflib import Graph, Literal
+from rdflib.namespace import OWL, RDF, XSD
 from ontobio.io import assocparser
 from ontobio.io.gpadparser import to_association
 from ontobio.ontol_factory import OntologyFactory
@@ -132,3 +134,38 @@ def test_model_dates():
     assert model.date == "2020-10-09"
     assert model.creation_date == "2011-12-13"
     assert model.import_date == datetime.date.today().isoformat()
+
+
+def test_model_annotation_editor_sae(tmp_path):
+    vals = [
+        "MGI:MGI:1915834",
+        "",
+        "RO:0002327",
+        "GO:0003674",
+        "MGI:MGI:2156816|GO_REF:0000015",
+        "ECO:0000307",
+        "",
+        "",
+        "2020-10-09",
+        "MGI",
+        "",
+        "creation-date=2020-09-17|modification-date=2020-10-09|contributor-id=http://orcid.org/0000-0003-2689-5511"
+    ]
+    report = assocparser.Report(group="unknown", dataset="unknown")
+    assocs = to_association(list(vals), report=report, version="2.0").associations
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+    model = builder.translate_to_model(gene="MGI:MGI:1915834", assocs=assocs)
+
+    # Exactly one model-level annotation-editor-sae, with xsd:boolean value true
+    sae_values = list(model.graph.objects(model.writer.writer.base, gocamgen.ANNOTATION_EDITOR_SAE))
+    assert sae_values == [Literal(True)]
+    assert sae_values[0].datatype == XSD.boolean
+    assert (gocamgen.ANNOTATION_EDITOR_SAE, RDF.type, OWL.AnnotationProperty) in model.graph
+
+    # Survives the round trip through the written TTL file
+    out_file = str(tmp_path / "model.ttl")
+    model.write(out_file)
+    reloaded = Graph().parse(out_file, format="turtle")
+    reloaded_values = list(reloaded.objects(model.writer.writer.base, gocamgen.ANNOTATION_EDITOR_SAE))
+    assert reloaded_values == [Literal(True)]
+    assert reloaded_values[0].datatype == XSD.boolean
