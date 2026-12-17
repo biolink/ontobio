@@ -1017,7 +1017,11 @@ def gpad2gocams(ctx, gpad_path, gpi_path, target, ontology, ttl, modelstate, gro
               help="Worker processes. The ontologies are loaded once and shared.")
 @click.option("--gpi_path", "-i", type=click.Path(exists=True), default=None,
               help="Optional GPI: a model annotating a gene missing from it fails.")
-def gpads2gocams(ctx, gpad_dir, model_annotations_dir, target, ontology, incomplete_dir, report, jobs, gpi_path):
+@click.option("--model_comment", default=None,
+              help="Comment (rdfs:comment) to add to every new model, next to the comments of its original, "
+                   "e.g. to say which process regenerated it and when.")
+def gpads2gocams(ctx, gpad_dir, model_annotations_dir, target, ontology, incomplete_dir, report, jobs, gpi_path,
+                 model_comment):
     """
     Regenerate many Noctua models from their GPAD exports: gpad2gocams --group_by_model --model_annotations for
     a folder of one-model GPAD files, with the ontologies loaded once. A model that cannot be converted is
@@ -1053,7 +1057,8 @@ def gpads2gocams(ctx, gpad_dir, model_annotations_dir, target, ontology, incompl
     click.echo("Converting {} GPAD files with {} job(s)".format(len(gpad_paths), jobs))
     try:
         results = model_batch.convert_model_gpads(gpad_paths, model_annotations_dir, target, parser_config,
-                                                  incomplete_dir=incomplete_dir, jobs=jobs, progress=progress)
+                                                  incomplete_dir=incomplete_dir, jobs=jobs, progress=progress,
+                                                  model_comment=model_comment)
     except GocamgenException as ex:
         raise click.ClickException(str(ex))
     model_batch.write_results(results, report)

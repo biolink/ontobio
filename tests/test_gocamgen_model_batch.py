@@ -3,7 +3,7 @@ import os
 
 import pytest
 from rdflib import Graph, Literal, URIRef
-from rdflib.namespace import DC
+from rdflib.namespace import DC, RDFS
 
 from ontobio.io import assocparser
 from ontobio.ontol_factory import OntologyFactory
@@ -76,6 +76,62 @@ def test_converted_model_keeps_original_model_annotations(dirs):
     model_iri = URIRef("http://model.geneontology.org/5824c51a00000007")
     assert list(written.objects(model_iri, DC.title)) == [Literal("Curator title of 5824c51a00000007")]
     assert list(written.objects(model_iri, gocamgen.ANNOTATION_EDITOR_SAE)) == [Literal(True)]
+
+
+MODEL_COMMENT = "Model derived from GPAD output as part of standard annotation/GO-CAM splitting. 2026-12-21."
+
+
+def _model_comments(dirs, model_id):
+    written = Graph().parse(str(dirs.target / "{}.ttl".format(model_id)), format="turtle")
+    return sorted(str(c) for c in written.objects(URIRef("http://model.geneontology.org/" + model_id), RDFS.comment))
+
+
+def test_model_comment_is_added_to_the_original_comments(dirs):
+    gpad = dirs.add("5824c51a00000007")
+    original = dirs.originals / "5824c51a00000007.ttl"
+    original.write_text(original.read_text() + """
+<http://model.geneontology.org/5824c51a00000007>
+    <http://www.w3.org/2000/01/rdf-schema#comment> "Automated change 2025-01-09: GO:0001055 replaced by GO:0003899" .
+""")
+
+    results = dirs.convert([gpad], model_comment=MODEL_COMMENT)
+
+    assert [r.status for r in results] == [model_batch.STATUS_CONVERTED]
+    assert _model_comments(dirs, "5824c51a00000007") == [
+        "Automated change 2025-01-09: GO:0001055 replaced by GO:0003899", MODEL_COMMENT]
+
+
+def test_model_comment_reaches_every_model_with_jobs(dirs):
+    gpads = [dirs.add("aaaa000000000001"), dirs.add("bbbb000000000002")]
+
+    dirs.convert(gpads, jobs=2, model_comment=MODEL_COMMENT)
+
+    assert _model_comments(dirs, "aaaa000000000001") == [MODEL_COMMENT]
+    assert _model_comments(dirs, "bbbb000000000002") == [MODEL_COMMENT]
+
+
+def test_no_model_comment_by_default(dirs):
+    dirs.convert([dirs.add("5824c51a00000007")])
+
+    assert _model_comments(dirs, "5824c51a00000007") == []
+
+
+def test_incomplete_model_gets_the_model_comment_too(dirs, monkeypatch):
+    gpad = dirs.add("5824c51a00000007")
+    real = gocam_builder.GoCamBuilder.translate_to_model_from_model_id
+
+    def translate(self, model_id, assocs):
+        model = real(self, model_id, assocs)
+        model.errors.append(GocamgenException("lost an extension"))
+        return model
+
+    monkeypatch.setattr(gocam_builder.GoCamBuilder, "translate_to_model_from_model_id", translate)
+
+    dirs.convert([gpad], model_comment=MODEL_COMMENT)
+
+    written = Graph().parse(str(dirs.incomplete / "5824c51a00000007.ttl"), format="turtle")
+    assert [str(c) for c in written.objects(URIRef("http://model.geneontology.org/5824c51a00000007"),
+                                            RDFS.comment)] == [MODEL_COMMENT]
 
 
 def test_header_only_gpad_is_no_annotations(dirs):

@@ -280,6 +280,10 @@ class GoCamModel:
         # Literal(bool) is typed xsd:boolean; set() keeps at most one value per model
         self.graph.set((self.writer.writer.base, ANNOTATION_EDITOR_SAE, Literal(value)))
 
+    def declare_comment(self, comment: str):
+        # A model-level comment, as Noctua stores them; a model can have several
+        self.graph.add((self.writer.writer.base, RDFS.comment, Literal(comment)))
+
     def declare_date(self, date: str = None, field: URIRef = None):
         # Could be updated to emit type xsd:dateTime
         if date is None:

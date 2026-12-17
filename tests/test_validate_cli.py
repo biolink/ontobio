@@ -307,6 +307,21 @@ def test_gpads2gocams_report_defaults_into_target(runner, tmp_path):
     assert (tmp_path / "models_sae" / "gocamgen_results.tsv").is_file()
 
 
+def test_gpads2gocams_model_comment_is_written_to_each_model(runner, tmp_path):
+    from rdflib import Graph, URIRef
+    from rdflib.namespace import RDFS
+    args = _gpads2gocams_dirs(tmp_path, {"aaaa000000000001": ["MGI:MGI:1915834"]})
+    comment = "Model derived from GPAD output as part of standard annotation/GO-CAM splitting. 2026-12-21."
+
+    result = runner.invoke(gpads2gocams, args + ["--model_comment", comment])
+
+    assert result.exit_code == 0, result.output
+    written = Graph().parse(str(tmp_path / "models_sae" / "aaaa000000000001.ttl"), format="turtle")
+    comments = [str(c) for c in written.objects(URIRef("http://model.geneontology.org/aaaa000000000001"),
+                                                RDFS.comment)]
+    assert comment in comments
+
+
 def test_gpads2gocams_fails_without_gpads(runner, tmp_path):
     args = _gpads2gocams_dirs(tmp_path, {})
 

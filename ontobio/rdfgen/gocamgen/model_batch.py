@@ -153,12 +153,14 @@ def count_by_status(results: List[ModelResult]) -> Dict[str, int]:
 
 def convert_model_gpads(gpad_paths: List[str], model_annotations_dir: str, target_dir: str,
                         parser_config: AssocParserConfig, incomplete_dir: Optional[str] = None, jobs: int = 1,
-                        progress: Optional[Callable[[int, int, Dict[str, int]], None]] = None) -> List[ModelResult]:
+                        progress: Optional[Callable[[int, int, Dict[str, int]], None]] = None,
+                        model_comment: Optional[str] = None) -> List[ModelResult]:
     """
     Run convert_model_gpad over gpad_paths, in `jobs` forked worker processes if jobs > 1 (in this process
     otherwise, or where fork is unavailable). Returns one result per GPAD, sorted by model ID.
     progress(done, total, counts by status) is called in this process after each result.
     Call preload_lookups() first when jobs > 1.
+    model_comment, if given, is added to every model as a model-level comment, next to its original comments.
     If a worker process dies (e.g. killed for memory), the models not reported yet are converted by new
     workers; after MAX_POOL_RESTARTS such restarts a GocamgenException is raised.
     """
@@ -175,7 +177,8 @@ def convert_model_gpads(gpad_paths: List[str], model_annotations_dir: str, targe
             if progress:
                 progress(len(results), total, counts)
 
-    _STATE = (model_annotations_dir, target_dir, GoCamBuilder(parser_config=parser_config), incomplete_dir)
+    builder = GoCamBuilder(parser_config=parser_config, model_comment=model_comment)
+    _STATE = (model_annotations_dir, target_dir, builder, incomplete_dir)
     try:
         if jobs > 1 and total > 1 and "fork" in multiprocessing.get_all_start_methods():
             restarts = 0

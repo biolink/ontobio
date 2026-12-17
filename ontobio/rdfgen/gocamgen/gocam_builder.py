@@ -67,7 +67,8 @@ parser.add_argument('-N', '--nquads', help="Filepath to write model file in N-Qu
 
 
 class GoCamBuilder:
-    def __init__(self, parser_config: AssocParserConfig, modelstate=None, model_annotations: Graph = None):
+    def __init__(self, parser_config: AssocParserConfig, modelstate=None, model_annotations: Graph = None,
+                 model_comment: str = None):
         self.config = parser_config
         self.aspector = GoAspector(self.config.ontology)
         self.store = plugin.get('Memory', Store)()
@@ -77,6 +78,9 @@ class GoCamBuilder:
         # Original model-level annotations for make_model_from_model_id. If given, they replace the generated ones
         # and a model without any here is not made.
         self.model_annotations = model_annotations
+        # Comment added to every model made by make_model_from_model_id, next to the comments it already has,
+        # e.g. to say which process regenerated it.
+        self.model_comment = model_comment
 
     def translate_to_model(self, gene, assocs: List[GoAssociation]):
         if gene not in self.gpi_entities:
@@ -105,6 +109,8 @@ class GoCamBuilder:
         model = self._translate(model_id, model_title, assocs, with_from_as_input=False)
         if self.model_annotations is not None:
             self.replace_model_annotations(model)
+        if self.model_comment:
+            model.declare_comment(self.model_comment)
         return model
 
     def replace_model_annotations(self, model: AssocGoCamModel):

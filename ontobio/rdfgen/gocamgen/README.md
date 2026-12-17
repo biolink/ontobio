@@ -40,6 +40,8 @@ annotations such as title, state, taxon, contributors and dates are carried over
 * `--incomplete_dir` (optional; receives the TTL of models where some annotations could not be translated)
 * `--report` (TSV with one row per GPAD file; default `<target>/gocamgen_results.tsv`)
 * `--jobs` (worker processes; default 1)
+* `--model_comment` (optional; text added to every new model as a model-level `rdfs:comment`, next to
+the comments carried over from its existing TTL, e.g. to record which process regenerated it and when)
 
 Each model gets one row in the report (`Model ID`, `Status`, `Annotations`, `Detail`) with a status of
 `converted`, `incomplete` (annotations left untranslated; not written to `--target`), `failed`
