@@ -16,15 +16,41 @@ import gzip
 import time
 import click
 from os import path
-from typing import List
+from typing import Dict, List
 # from abc import ABC, abstractmethod
 from rdflib.graph import ConjunctiveGraph
 from rdflib.store import Store
-from rdflib import plugin
+from rdflib import plugin, Graph, URIRef
+from rdflib.util import guess_format
 
 logging.basicConfig()
 logger = logging.getLogger(__name__)
 logger.setLevel("DEBUG")
+
+NOCTUA_MODEL_ID_PROPERTY = "noctua-model-id"
+GOMODEL_PREFIX = "gomodel:"
+GOMODEL_IRI_PREFIX = "http://model.geneontology.org/"
+
+
+def normalize_model_id(model_id: str) -> str:
+    # gomodel:5824c51a00000007 or http://model.geneontology.org/5824c51a00000007 -> 5824c51a00000007
+    model_id = model_id.strip()
+    for prefix in (GOMODEL_PREFIX, GOMODEL_IRI_PREFIX):
+        if model_id.startswith(prefix):
+            return model_id[len(prefix):]
+    return model_id
+
+
+def load_model_annotations(paths: List[str]) -> Graph:
+    """
+    Read RDF files holding the model-level annotations to carry over, e.g. the original Noctua model TTLs or a
+    CONSTRUCT of their model-level triples. Format is guessed from the file extension, defaulting to Turtle.
+    """
+    graph = Graph()
+    for p in paths:
+        graph.parse(p, format=guess_format(p) or "turtle")
+    return graph
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument('-g', '--gpad_file', help="Filepath of GPAD source with annotations to model", required=True)
@@ -41,33 +67,84 @@ parser.add_argument('-N', '--nquads', help="Filepath to write model file in N-Qu
 
 
 class GoCamBuilder:
-    def __init__(self, parser_config: AssocParserConfig, modelstate=None):
+    def __init__(self, parser_config: AssocParserConfig, modelstate=None, model_annotations: Graph = None):
         self.config = parser_config
         self.aspector = GoAspector(self.config.ontology)
         self.store = plugin.get('Memory', Store)()
         self.errors = GeneErrorSet()  # Errors by gene ID
         self.gpi_entities = self.parse_gpi(parser_config.gpi_authority_path)
         self.modelstate = modelstate
+        # Original model-level annotations for make_model_from_model_id. If given, they replace the generated ones
+        # and a model without any here is not made.
+        self.model_annotations = model_annotations
 
     def translate_to_model(self, gene, assocs: List[GoAssociation]):
         if gene not in self.gpi_entities:
             error_msg = "Gene ID '{}' missing from provided GPI. Skipping model translation.".format(gene)
             raise GocamgenException(error_msg)
-        model_id = gene.replace(":", "_")
-        model_title = self.model_title(gene)
+        return self._translate(gene.replace(":", "_"), self.model_title(gene), assocs)
+
+    def translate_to_model_from_model_id(self, model_id: str, assocs: List[GoAssociation]):
+        subject_ids = {str(a.subject.id) for a in assocs}
+        if self.gpi_entities is not None:
+            missing = sorted(s for s in subject_ids if s not in self.gpi_entities)
+            if missing:
+                error_msg = "Gene ID(s) {} missing from provided GPI. Skipping translation of model '{}'.".format(
+                    ", ".join(missing), model_id)
+                raise GocamgenException(error_msg)
+        if self.model_annotations is not None:
+            if (URIRef(GOMODEL_IRI_PREFIX + model_id), None, None) not in self.model_annotations:
+                raise GocamgenException(
+                    "Model '{}' has no model-level annotations in the provided RDF. Skipping model translation.".format(
+                        model_id))
+            model_title = model_id  # Replaced by the original title below
+        else:
+            genes = sorted({self.parent_entity(s) for s in subject_ids})
+            model_title = "; ".join(self.model_title(g) for g in genes)
+        # Noctua GPAD exports already carry IPI binding partners as has_input extensions
+        model = self._translate(model_id, model_title, assocs, with_from_as_input=False)
+        if self.model_annotations is not None:
+            self.replace_model_annotations(model)
+        return model
+
+    def replace_model_annotations(self, model: AssocGoCamModel):
+        # Model-level triples become exactly the original's, plus the annotation-editor-sae tag
+        model_iri = model.writer.writer.base
+        model.graph.remove((model_iri, None, None))
+        for triple in self.model_annotations.cbd(model_iri):
+            model.graph.add(triple)
+        model.declare_annotation_editor_sae()
+
+    def _translate(self, model_id: str, model_title: str, assocs: List[GoAssociation], with_from_as_input=True):
         model = AssocGoCamModel(model_title,
                                 assocs,
                                 config=self.config,
                                 store=self.store,
                                 gpi_entities=self.gpi_entities,
                                 model_id=model_id,
-                                modelstate=self.modelstate)
+                                modelstate=self.modelstate,
+                                with_from_as_input=with_from_as_input)
         model.go_aspector = self.aspector  # TODO: Grab aspect from ontology node
         model.translate()
 
         return model
 
     def make_model(self, gene, annotations: List[GoAssociation], output_directory=None, nquads=False):
+        return self._make_model(gene, lambda: self.translate_to_model(gene, annotations),
+                                out_basename=gene.replace(":", "_"), output_directory=output_directory,
+                                nquads=nquads)
+
+    def make_model_from_model_id(self, model_id: str, annotations: List[GoAssociation], output_directory=None,
+                                 nquads=False):
+        """
+        Translate all annotations into one model identified by model_id, whatever genes they are to.
+        No part of the model is written if a GPI was given and any annotated gene is missing from it, or if original
+        model annotations were given and none are for this model.
+        """
+        return self._make_model(model_id, lambda: self.translate_to_model_from_model_id(model_id, annotations),
+                                out_basename=model_id, output_directory=output_directory, nquads=nquads)
+
+    def _make_model(self, label, translate, out_basename, output_directory=None, nquads=False):
         # All these retry shenanigans are to prevent mid-run crashes due to an external resource simply blipping
         # out for a second.
         retry_count = 0
@@ -75,31 +152,31 @@ class GoCamBuilder:
         while True:
             try:
                 start_time = time.time()
-                model = self.translate_to_model(gene, annotations)
+                model = translate()
                 # add_to_conjunctive_graph(model, conjunctive_graph)
                 if nquads:
                     logger.info(
-                        "Model for {} added to graphstore in {} sec".format(gene, (time.time() - start_time)))
+                        "Model for {} added to graphstore in {} sec".format(label, (time.time() - start_time)))
                 else:
-                    out_filename = "{}.ttl".format(gene.replace(":", "_"))
+                    out_filename = "{}.ttl".format(out_basename)
                     if output_directory is not None:
                         out_filename = path.join(output_directory, out_filename)
                     model.write(out_filename)
-                    logger.info("Model for {} written to {} in {} sec".format(gene, out_filename,
+                    logger.info("Model for {} written to {} in {} sec".format(label, out_filename,
                                                                               (time.time() - start_time)))
                 for err in model.errors:
-                    self.errors.add_error(gene, err)
+                    self.errors.add_error(label, err)
                 return model
             except GocamgenException as ex:
-                self.errors.add_error(gene, ex)
+                self.errors.add_error(label, ex)
             except (TimeoutError, ConnectionError) as ex:
                 # This has been happening randomly and breaking full runs
-                self.errors.add_error(gene, ex)
+                self.errors.add_error(label, ex)
                 if retry_count < retry_limit:
                     retry_count += 1
                     continue  # retry
-                self.errors.add_error(gene,
-                                 GocamgenException(f"Bailing on model for {gene} after {retry_count} retries"))
+                self.errors.add_error(label,
+                                 GocamgenException(f"Bailing on model for {label} after {retry_count} retries"))
             break  # Done with this model. Move on to the next one.
 
     def make_model_and_add_to_store(self, gene, annotations):
@@ -120,12 +197,19 @@ class GoCamBuilder:
                     reportf.write(f"{type(ex).__name__} - {gene}: {ex}\n")
 
     def model_title(self, gene_id: str) -> str:
-        entity = self.gpi_entities.get(gene_id)
+        entity = self.gpi_entities.get(gene_id) if self.gpi_entities else None
         if entity:
             model_title = "{} ({})".format(entity["label"], gene_id)
         else:
             model_title = gene_id
         return model_title
+
+    def parent_entity(self, entity_id: str) -> str:
+        # Gene encoding entity_id per the GPI (e.g. isoform -> gene), else entity_id itself
+        if not self.gpi_entities or entity_id not in self.gpi_entities:
+            return entity_id
+        encoded_by = self.gpi_entities[entity_id].get("encoded_by")
+        return encoded_by[0] if encoded_by else entity_id
 
     @staticmethod
     def extract_relations_ontology(ontology_graph):
@@ -178,14 +262,21 @@ class AssocExtractor:
     def __init__(self, gpad_file, parser_config: AssocParserConfig):
         self.assocs = []
         self.gpad_parser = gpadparser.GpadParser(config=parser_config)
+        lines = 0
+        annotation_lines = 0
         with open(gpad_file) as sg:
-            lines = sum(1 for line in sg)
+            for line in sg:
+                lines += 1
+                if line.strip() and not line.startswith("!"):
+                    annotation_lines += 1
 
         with open(gpad_file) as gf:
             click.echo("Making products...")
             with click.progressbar(iterable=self.gpad_parser.association_generator(file=gf, skipheader=True),
                                    length=lines) as associations:
                 self.assocs = list(associations)
+        # Annotation lines the parser rejected, e.g. for a gene missing from the GPI or a GO rule error
+        self.dropped_line_count = annotation_lines - len(self.assocs)
 
         self.entity_parents = self.parse_gpi_parents(parser_config.gpi_authority_path)
 
@@ -201,6 +292,18 @@ class AssocExtractor:
             else:
                 assocs_by_gene[subject_id] = [a]
         return assocs_by_gene
+
+    def group_assocs_by_model(self, default_model_id: str) -> Dict[str, List[GoAssociation]]:
+        """
+        Group associations by their noctua-model-id annotation property (gomodel: prefix removed), e.g. to
+        regenerate existing Noctua models from their GPAD export. Associations without one go to default_model_id.
+        """
+        assocs_by_model = {}
+        for a in self.assocs:
+            model_ids = a.annotation_property_values(NOCTUA_MODEL_ID_PROPERTY)
+            model_id = normalize_model_id(model_ids[0] if model_ids else default_model_id)
+            assocs_by_model.setdefault(model_id, []).append(a)
+        return assocs_by_model
 
     @staticmethod
     def extract_properties_from_assocs(assocs):

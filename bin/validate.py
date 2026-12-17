@@ -22,7 +22,7 @@ from ontobio.io import gafgpibridge
 from ontobio.io import entitywriter
 from ontobio.io import gaference
 from ontobio.rdfgen import assoc_rdfgen
-from ontobio.rdfgen.gocamgen.gocam_builder import GoCamBuilder, AssocExtractor
+from ontobio.rdfgen.gocamgen.gocam_builder import GoCamBuilder, AssocExtractor, load_model_annotations
 from ontobio.validation import metadata
 from ontobio.validation import tools
 from ontobio.validation import rules
@@ -912,12 +912,33 @@ def fix_pro_isoforms_in_gaf(gaf_file_to_fix: str,
 @cli.command()
 @click.pass_context
 @click.option("--gpad_path", "-g", type=click.Path(), required=True)
-@click.option("--gpi_path", "-i", type=click.Path(), required=True)
+@click.option("--gpi_path", "-i", type=click.Path(), default=None,
+              help="GPI of the annotated genes. Required unless --group_by_model, where it is optional: if given, "
+                   "annotations to genes missing from it make the run fail.")
 @click.option("--target", "-t", type=click.Path(), required=True)
 @click.option("--ontology", "-o", type=click.Path(exists=True), required=True, multiple=True)
 @click.option("--ttl", default=False, is_flag=True)
 @click.option("--modelstate", "-s", default=None)
-def gpad2gocams(ctx, gpad_path, gpi_path, target, ontology, ttl, modelstate):
+@click.option("--group_by_model", default=False, is_flag=True,
+              help="Make one model per noctua-model-id annotation property instead of one per gene, named after "
+                   "that model ID. Annotations without one go into a model named after the GPAD file. If any "
+                   "GPAD annotation line cannot be parsed (e.g. its gene is missing from the GPI), writes no "
+                   "models and fails, rather than writing incomplete ones. IPI binding with/froms are kept as "
+                   "evidence only, since Noctua exports already carry binding partners as has_input extensions.")
+@click.option("--model_annotations", type=click.Path(exists=True), multiple=True,
+              help="RDF file(s), e.g. the original Noctua model TTLs, whose model-level annotations (title, state, "
+                   "taxon, contributors, dates, comments, ...) replace the generated ones in the models made with "
+                   "--group_by_model, plus annotation-editor-sae true. A model with none in these files is not "
+                   "written, and the run fails. Repeatable.")
+def gpad2gocams(ctx, gpad_path, gpi_path, target, ontology, ttl, modelstate, group_by_model, model_annotations):
+    if not gpi_path and not group_by_model:
+        raise click.UsageError("--gpi_path is required unless --group_by_model")
+    if model_annotations and not group_by_model:
+        raise click.UsageError("--model_annotations requires --group_by_model")
+    if model_annotations and modelstate:
+        raise click.UsageError("--modelstate cannot be used with --model_annotations, which carries over each "
+                               "model's original state")
+    model_annotations_graph = load_model_annotations(model_annotations) if model_annotations else None
     # NOTE: Validation on GPAD not included here since it's currently baked into produce() above.
     # Multi-param to accept multiple ontology files, then merge to one (this will make a much smaller ontology
     #  with only what we need, i.e. GO, RO, GOREL)
@@ -928,7 +949,6 @@ def gpad2gocams(ctx, gpad_path, gpi_path, target, ontology, ttl, modelstate):
                                                   gpi_authority_path=gpi_path
                                                   )
     extractor = AssocExtractor(gpad_path, parser_config=parser_config)
-    assocs_by_gene = extractor.group_assocs()
 
     absolute_target = os.path.abspath(target)
     gpad_basename = os.path.basename(gpad_path)
@@ -938,17 +958,40 @@ def gpad2gocams(ctx, gpad_path, gpi_path, target, ontology, ttl, modelstate):
     output_path = os.path.join(absolute_target, output_basename)
     report_path = os.path.join(absolute_target, report_basename)
 
-    builder = GoCamBuilder(parser_config=parser_config, modelstate=modelstate)
+    builder = GoCamBuilder(parser_config=parser_config, modelstate=modelstate,
+                           model_annotations=model_annotations_graph)
 
-    for gene, associations in assocs_by_gene.items():
-        if ttl:
-            builder.make_model_and_write_out(gene, annotations=associations, output_directory=absolute_target)
-        else:
-            builder.make_model_and_add_to_store(gene, annotations=associations)
+    skipped_models = []
+    if group_by_model:
+        if extractor.dropped_line_count:
+            parser_report = extractor.gpad_parser.report
+            with open(report_path, "w") as reportf:
+                for m in parser_report.messages:
+                    if m["level"] == parser_report.ERROR and str(m["line"]).strip():
+                        reportf.write("{} - {}\n".format(m["type"], str(m["line"]).strip()))
+            raise click.ClickException(
+                "{} annotation line(s) in {} could not be parsed, so their model(s) would be incomplete. "
+                "No models written. See {}".format(extractor.dropped_line_count, gpad_path, report_path))
+        assocs_by_model = extractor.group_assocs_by_model(default_model_id=gpad_basename_root)
+        for model_id, associations in assocs_by_model.items():
+            model = builder.make_model_from_model_id(model_id, annotations=associations,
+                                                     output_directory=absolute_target, nquads=not ttl)
+            if model is None:
+                skipped_models.append(model_id)
+    else:
+        for gene, associations in extractor.group_assocs().items():
+            if ttl:
+                builder.make_model_and_write_out(gene, annotations=associations, output_directory=absolute_target)
+            else:
+                builder.make_model_and_add_to_store(gene, annotations=associations)
     if not ttl:
         builder.write_out_store_to_nquads(filepath=output_path)
 
     builder.write_report(report_filepath=report_path)
+
+    if skipped_models:
+        raise click.ClickException("{} model(s) not written: {}. See {}".format(
+            len(skipped_models), ", ".join(skipped_models), report_path))
 
 
 @cli.command()

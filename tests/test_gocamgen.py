@@ -1,7 +1,7 @@
 import pytest
 import datetime
-from rdflib import Graph, Literal
-from rdflib.namespace import OWL, RDF, XSD
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import DC, OWL, RDF, RDFS, XSD
 from ontobio.io import assocparser
 from ontobio.io.gpadparser import to_association
 from ontobio.ontol_factory import OntologyFactory
@@ -169,3 +169,219 @@ def test_model_annotation_editor_sae(tmp_path):
     reloaded_values = list(reloaded.objects(model.writer.writer.base, gocamgen.ANNOTATION_EDITOR_SAE))
     assert reloaded_values == [Literal(True)]
     assert reloaded_values[0].datatype == XSD.boolean
+
+
+def _gpad_line(gene, term="GO:0003674", props=""):
+    return "\t".join([gene, "", "RO:0002327", term, "PMID:14627703", "ECO:0000314", "", "",
+                      "2020-10-09", "MGI", "", props]) + "\n"
+
+
+def _write_gpad(path, lines):
+    path.write_text("!gpad-version: 2.0\n" + "".join(lines))
+    return str(path)
+
+
+def _assocs_for(*genes):
+    report = assocparser.Report(group="unknown", dataset="unknown")
+    assocs = []
+    for gene in genes:
+        vals = _gpad_line(gene).rstrip("\n").split("\t")
+        assocs = assocs + to_association(vals, report=report, version="2.0").associations
+    return assocs
+
+
+def test_group_assocs_by_model_uses_noctua_model_id(tmp_path):
+    gpad = _write_gpad(tmp_path / "random_model_4.gpad", [
+        _gpad_line("MGI:MGI:1915834", props="noctua-model-id=gomodel:5824c51a00000007"),
+        _gpad_line("MGI:MGI:1929608", props="creation-date=2020-09-17|noctua-model-id=gomodel:5824c51a00000007"),
+        _gpad_line("MGI:MGI:1929608", props="noctua-model-id=gomodel:61f2ff2c00000123"),
+        _gpad_line("MGI:MGI:1915834", props="creation-date=2020-09-17"),  # No model ID: falls back to default
+    ])
+    extractor = gocam_builder.AssocExtractor(gpad, parser_config=PARSER_CONFIG)
+
+    groups = extractor.group_assocs_by_model(default_model_id="random_model_4")
+
+    subjects = {model_id: sorted(str(a.subject.id) for a in assocs) for model_id, assocs in groups.items()}
+    assert subjects == {
+        "5824c51a00000007": ["MGI:MGI:1915834", "MGI:MGI:1929608"],
+        "61f2ff2c00000123": ["MGI:MGI:1929608"],
+        "random_model_4": ["MGI:MGI:1915834"],
+    }
+
+
+def test_make_model_from_model_id_writes_one_ttl_for_all_genes(tmp_path):
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", _assocs_for("MGI:MGI:1915834", "MGI:MGI:1929608"),
+                                             output_directory=str(tmp_path))
+
+    assert model is not None
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["random_model_4.ttl"]
+    graph = Graph().parse(str(tmp_path / "random_model_4.ttl"), format="turtle")
+    assert list(graph.subjects(RDF.type, OWL.Ontology)) == [URIRef("http://model.geneontology.org/random_model_4")]
+    gene_classes = set(graph.objects(None, RDF.type))
+    assert URIRef("http://identifiers.org/mgi/MGI:1915834") in gene_classes
+    assert URIRef("http://identifiers.org/mgi/MGI:1929608") in gene_classes
+
+
+def test_make_model_from_model_id_skips_whole_model_when_gene_missing_from_gpi(tmp_path):
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", _assocs_for("MGI:MGI:1915834", "MGI:MGI:9999999"),
+                                             output_directory=str(tmp_path))
+
+    assert model is None
+    assert list(tmp_path.iterdir()) == []
+    errors = builder.errors.errors["random_model_4"]
+    assert len(errors) == 1
+    assert "MGI:MGI:9999999" in str(errors[0])
+    assert "MGI:MGI:1915834" not in str(errors[0])
+
+
+@pytest.mark.parametrize("genes,expected_title", [
+    (["MGI:MGI:1929608"], "Aatf (MGI:MGI:1929608)"),
+    # Isoform is encoded_by MGI:MGI:1929608 in the GPI, so it is titled by its gene
+    (["MGI:MGI:1929608", "PR:Q9JKX4-1"], "Aatf (MGI:MGI:1929608)"),
+    (["MGI:MGI:1929608", "MGI:MGI:1915834"], "1110020C17Rik (MGI:MGI:1915834); Aatf (MGI:MGI:1929608)"),
+])
+def test_make_model_from_model_id_title(genes, expected_title):
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", _assocs_for(*genes), nquads=True)
+
+    assert list(model.graph.objects(model.writer.writer.base, DC.title)) == [Literal(expected_title)]
+
+
+def test_assoc_extractor_counts_dropped_annotation_lines(tmp_path):
+    gpad = _write_gpad(tmp_path / "random_model_4.gpad", [
+        _gpad_line("MGI:MGI:1915834"),
+        "\n",  # Blank lines are skipped by the parser but are not annotations
+        _gpad_line("MGI:MGI:9999999"),  # Not in GPI: dropped by the parser
+        _gpad_line("MGI:MGI:1929608"),
+    ])
+
+    extractor = gocam_builder.AssocExtractor(gpad, parser_config=PARSER_CONFIG)
+
+    assert len(extractor.assocs) == 2
+    assert extractor.dropped_line_count == 1
+
+
+def test_make_model_writes_one_ttl_per_gene_named_after_gene(tmp_path):
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    builder.make_model("MGI:MGI:1915834", _assocs_for("MGI:MGI:1915834"), output_directory=str(tmp_path))
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["MGI_MGI_1915834.ttl"]
+    graph = Graph().parse(str(tmp_path / "MGI_MGI_1915834.ttl"), format="turtle")
+    assert list(graph.subjects(RDF.type, OWL.Ontology)) == [URIRef("http://model.geneontology.org/MGI_MGI_1915834")]
+
+
+
+PARSER_CONFIG_NO_GPI = assocparser.AssocParserConfig(ontology=GO_ONTO)
+MODEL_IRI = URIRef("http://model.geneontology.org/random_model_4")
+
+# Header of an original Noctua model, as in noctua-models, plus content that must not be carried over
+ORIGINAL_MODEL_TTL = """
+@prefix dc: <http://purl.org/dc/elements/1.1/> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix pav: <http://purl.org/pav/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://model.geneontology.org/random_model_4> a owl:Ontology ;
+    dc:title "Aatf regulates apoptosis (curator title)" ;
+    <http://geneontology.org/lego/modelstate> "production" ;
+    <https://w3id.org/biolink/vocab/in_taxon> <http://purl.obolibrary.org/obo/NCBITaxon_10090> ;
+    dc:contributor "https://orcid.org/0000-0002-1111-1111", "https://orcid.org/0000-0002-2222-2222" ;
+    dc:date "2022-04-20" ;
+    dct:created "2019-01-07" ;
+    pav:providedBy "http://informatics.jax.org" ;
+    rdfs:comment "First line\\nsecond line" ;
+    <http://geneontology.org/lego/annotation-editor-sae> false .
+
+<http://model.geneontology.org/random_model_4/0835f3d9> a owl:NamedIndividual .
+
+<http://model.geneontology.org/other_model> a owl:Ontology ;
+    dc:title "Other model" .
+"""
+
+
+def test_make_model_from_model_id_carries_over_model_annotations(tmp_path):
+    original = Graph().parse(data=ORIGINAL_MODEL_TTL, format="turtle")
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG_NO_GPI, model_annotations=original)
+
+    builder.make_model_from_model_id("random_model_4", _assocs_for("MGI:MGI:1915834", "MGI:MGI:1929608"),
+                                     output_directory=str(tmp_path))
+
+    written = Graph().parse(str(tmp_path / "random_model_4.ttl"), format="turtle")
+    assert set(written.predicate_objects(MODEL_IRI)) == {
+        (RDF.type, OWL.Ontology),
+        (DC.title, Literal("Aatf regulates apoptosis (curator title)")),
+        (URIRef("http://geneontology.org/lego/modelstate"), Literal("production")),
+        (URIRef("https://w3id.org/biolink/vocab/in_taxon"), URIRef("http://purl.obolibrary.org/obo/NCBITaxon_10090")),
+        (DC.contributor, Literal("https://orcid.org/0000-0002-1111-1111")),
+        (DC.contributor, Literal("https://orcid.org/0000-0002-2222-2222")),
+        (DC.date, Literal("2022-04-20")),
+        (URIRef("http://purl.org/dc/terms/created"), Literal("2019-01-07")),
+        (URIRef("http://purl.org/pav/providedBy"), Literal("http://informatics.jax.org")),
+        (RDFS.comment, Literal("First line\nsecond line")),
+        (gocamgen.ANNOTATION_EDITOR_SAE, Literal(True)),
+    }
+
+
+def test_make_model_from_model_id_skips_model_missing_from_model_annotations(tmp_path):
+    original = Graph().parse(data=ORIGINAL_MODEL_TTL, format="turtle")
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG_NO_GPI, model_annotations=original)
+
+    model = builder.make_model_from_model_id("5824c51a00000007", _assocs_for("MGI:MGI:1915834"),
+                                             output_directory=str(tmp_path))
+
+    assert model is None
+    assert list(tmp_path.iterdir()) == []
+    assert len(builder.errors.errors["5824c51a00000007"]) == 1
+
+
+def test_make_model_from_model_id_without_gpi(tmp_path):
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG_NO_GPI)
+
+    # MGI:MGI:9999999 is in no GPI, which is fine when there is no GPI to check against
+    model = builder.make_model_from_model_id("random_model_4", _assocs_for("MGI:MGI:1915834", "MGI:MGI:9999999"),
+                                             output_directory=str(tmp_path))
+
+    assert model is not None
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["random_model_4.ttl"]
+
+
+def test_make_model_from_model_id_does_not_turn_with_from_into_has_input():
+    # As exported from Noctua: the IPI binding partner is both the with/from and a has_input extension
+    vals = ["MGI:MGI:1915834", "", "RO:0002327", "GO:0005515", "PMID:14627703", "ECO:0000353", "MGI:MGI:1929608", "",
+            "2020-10-09", "MGI", "RO:0002233(MGI:MGI:1929608)", ""]
+    report = assocparser.Report(group="unknown", dataset="unknown")
+    assocs = to_association(vals, report=report, version="2.0").associations
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", assocs, nquads=True)
+
+    partners = set(model.graph.subjects(RDF.type, URIRef("http://identifiers.org/mgi/MGI:1929608")))
+    assert len(partners) == 1
+    has_input_edges = [(s, o) for s, o in model.graph.subject_objects(URIRef("http://purl.obolibrary.org/obo/RO_0002233"))
+                       if o in partners]
+    assert len(has_input_edges) == 1
+    # The with/from is still kept as evidence
+    assert (None, URIRef("http://geneontology.org/lego/evidence-with"), Literal("MGI:MGI:1929608")) in model.graph
+
+
+def test_make_model_turns_ipi_binding_with_from_into_has_input():
+    # MOD GPADs have no has_input extension for the binding partner, so per-gene models get it from the with/from
+    vals = ["MGI:MGI:1915834", "", "RO:0002327", "GO:0005515", "PMID:14627703", "ECO:0000353", "MGI:MGI:1929608", "",
+            "2020-10-09", "MGI", "", ""]
+    report = assocparser.Report(group="unknown", dataset="unknown")
+    assocs = to_association(vals, report=report, version="2.0").associations
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model("MGI:MGI:1915834", assocs, nquads=True)
+
+    partners = set(model.graph.subjects(RDF.type, URIRef("http://identifiers.org/mgi/MGI:1929608")))
+    has_input_edges = [(s, o) for s, o in model.graph.subject_objects(URIRef("http://purl.obolibrary.org/obo/RO_0002233"))
+                       if o in partners]
+    assert len(has_input_edges) == 1

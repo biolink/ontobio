@@ -42,11 +42,13 @@ class GoAssocWithFrom:
 
 
 class CollapsedAssociationSet:
-    def __init__(self, ontology, gpi_entities):
+    def __init__(self, ontology, gpi_entities, with_from_as_input=True):
         self.collapsed_associations = []
         self.assoc_dict = {}
         self.go_ontology = ontology
         self.gpi_entities = gpi_entities
+        # If False, IPI binding with/froms stay evidence only and never become has_input partners
+        self.with_from_as_input = with_from_as_input
 
     def collapse_annotations(self, associations: List[GoAssociation]):
         # Here we shall decide the distinct assertion instances going into the model
@@ -100,7 +102,7 @@ class CollapsedAssociationSet:
         eco_code = str(annot.evidence.type)
         term = str(annot.object.id)
         is_binding = eco_code == IPI_ECO_CODE and BINDING_ROOT in self.go_ontology.ancestors(term, reflexive=True)
-        if is_binding:
+        if is_binding and self.with_from_as_input:
             # Using GPI, check with_froms for taxon equivalency to subj_id
             if self.gpi_entities:
                 subject_id = str(annot.subject.id)

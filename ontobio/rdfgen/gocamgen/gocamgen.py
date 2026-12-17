@@ -551,10 +551,11 @@ def relation_equals(rel_a, rel_b):
 class AssocGoCamModel(GoCamModel):
     ENABLES_O_RELATION_LOOKUP = {}
 
-    def __init__(self, modeltitle, assocs: List[GoAssociation], config: AssocParserConfig=None, connection_relations=None, store=None, gpi_entities=None, model_id=None, modelstate=None):
+    def __init__(self, modeltitle, assocs: List[GoAssociation], config: AssocParserConfig=None, connection_relations=None, store=None, gpi_entities=None, model_id=None, modelstate=None, with_from_as_input=True):
         GoCamModel.__init__(self, modeltitle, connection_relations, store, model_id=model_id, modelstate=modelstate)
         self.ontology = config.ontology
-        self.associations = collapsed_assoc.CollapsedAssociationSet(ontology=self.ontology, gpi_entities=gpi_entities)
+        self.associations = collapsed_assoc.CollapsedAssociationSet(ontology=self.ontology, gpi_entities=gpi_entities,
+                                                                    with_from_as_input=with_from_as_input)
         self.associations.collapse_annotations(assocs)
         self.go_aspector = None  # TODO: Can I always grab aspect from ontology term DS
         self.default_contributor = "http://orcid.org/0000-0002-6659-0416"
@@ -573,7 +574,7 @@ class AssocGoCamModel(GoCamModel):
         self.graph.add((self.writer.writer.base, DC.title, Literal(modeltitle)))
 
     def taxon_id_from_entity(self, entity_id: str):
-        if entity_id in self.gpi_entities:
+        if self.gpi_entities and entity_id in self.gpi_entities:
             return self.gpi_entities[entity_id]["taxon"]["id"]
         return None
 
