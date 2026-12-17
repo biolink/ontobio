@@ -5,7 +5,7 @@ from rdflib.namespace import DC
 
 import pytest
 from click.testing import CliRunner
-from bin.validate import produce, gpad2gocams
+from bin.validate import produce, gpad2gocams, gpads2gocams
 import os
 import requests
 
@@ -260,3 +260,68 @@ def test_gpad2gocams_requires_gpi_without_group_by_model(runner, tmp_path):
 
     assert result.exit_code == 2
     assert list(target.glob("*.ttl")) == []
+
+
+def _gpads2gocams_dirs(tmp_path, models):
+    """models: {model_id: [gene, ...] or None for a GPAD with a line the parser rejects}. Returns the CLI args."""
+    gpad_dir = tmp_path / "gpad_sae"
+    originals = tmp_path / "models"
+    gpad_dir.mkdir()
+    originals.mkdir()
+    for model_id, genes in models.items():
+        gpad = gpad_dir / "{}.gpad".format(model_id)
+        if genes is None:
+            gpad.write_text("!gpad-version: 2.0\nMGI:MGI:1915834\t\tRO:0002327\n")
+        else:
+            _write_model_gpad(gpad, genes, props="noctua-model-id=gomodel:{}".format(model_id))
+        (originals / "{}.ttl".format(model_id)).write_text(
+            ORIGINAL_MODEL_TTL.replace("5824c51a00000007", model_id))
+    return ["--gpad_dir", str(gpad_dir), "--model_annotations_dir", str(originals),
+            "--target", str(tmp_path / "models_sae"),
+            "-o", "tests/resources/go-binding.json", "-o", "tests/resources/ro-gp2term-20210723.json"]
+
+
+def test_gpads2gocams_converts_each_model_and_reports_all(runner, tmp_path):
+    args = _gpads2gocams_dirs(tmp_path, {"aaaa000000000001": ["MGI:MGI:1915834", "MGI:MGI:1929608"],
+                                         "bbbb000000000002": None})
+    report = tmp_path / "results.tsv"
+
+    result = runner.invoke(gpads2gocams, args + ["--report", str(report), "--jobs", "2",
+                                                 "--incomplete_dir", str(tmp_path / "incomplete")])
+
+    assert result.exit_code == 0, result.output
+    assert sorted(p.name for p in (tmp_path / "models_sae").iterdir()) == ["aaaa000000000001.ttl"]
+    rows = [line.split("\t") for line in report.read_text().splitlines()]
+    assert rows[0] == ["Model ID", "Status", "Annotations", "Detail"]
+    assert [(r[0], r[1]) for r in rows[1:]] == [("aaaa000000000001", "converted"), ("bbbb000000000002", "failed")]
+    assert "1 converted" in result.output and "1 failed" in result.output
+    assert (tmp_path / "incomplete").is_dir()
+
+
+def test_gpads2gocams_report_defaults_into_target(runner, tmp_path):
+    args = _gpads2gocams_dirs(tmp_path, {"aaaa000000000001": ["MGI:MGI:1915834"]})
+
+    result = runner.invoke(gpads2gocams, args)
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "models_sae" / "gocamgen_results.tsv").is_file()
+
+
+def test_gpads2gocams_fails_without_gpads(runner, tmp_path):
+    args = _gpads2gocams_dirs(tmp_path, {})
+
+    result = runner.invoke(gpads2gocams, args)
+
+    assert result.exit_code == 1
+    assert "No .gpad files" in result.output
+
+
+def test_gpads2gocams_fails_when_nothing_converted_but_writes_report(runner, tmp_path):
+    args = _gpads2gocams_dirs(tmp_path, {"bbbb000000000002": None})
+    report = tmp_path / "results.tsv"
+
+    result = runner.invoke(gpads2gocams, args + ["--report", str(report)])
+
+    assert result.exit_code == 1
+    assert "bbbb000000000002\tfailed" in report.read_text()
+    assert list((tmp_path / "models_sae").glob("*.ttl")) == []

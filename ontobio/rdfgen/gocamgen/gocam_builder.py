@@ -259,7 +259,8 @@ class GoCamBuilder:
 
 
 class AssocExtractor:
-    def __init__(self, gpad_file, parser_config: AssocParserConfig):
+    def __init__(self, gpad_file, parser_config: AssocParserConfig, quiet=False):
+        # quiet: no progress bar, e.g. when reading thousands of one-model GPAD files
         self.assocs = []
         self.gpad_parser = gpadparser.GpadParser(config=parser_config)
         lines = 0
@@ -271,10 +272,13 @@ class AssocExtractor:
                     annotation_lines += 1
 
         with open(gpad_file) as gf:
-            click.echo("Making products...")
-            with click.progressbar(iterable=self.gpad_parser.association_generator(file=gf, skipheader=True),
-                                   length=lines) as associations:
-                self.assocs = list(associations)
+            if quiet:
+                self.assocs = list(self.gpad_parser.association_generator(file=gf, skipheader=True))
+            else:
+                click.echo("Making products...")
+                with click.progressbar(iterable=self.gpad_parser.association_generator(file=gf, skipheader=True),
+                                       length=lines) as associations:
+                    self.assocs = list(associations)
         # Annotation lines the parser rejected, e.g. for a gene missing from the GPI or a GO rule error
         self.dropped_line_count = annotation_lines - len(self.assocs)
 

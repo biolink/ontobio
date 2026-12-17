@@ -8,6 +8,7 @@ import gzip
 import urllib
 import shutil
 import logging
+import time
 
 from ontobio.model.association import GoAssociation
 from ontobio.model.association import Curie, ExtensionUnit
@@ -23,6 +24,8 @@ from ontobio.io import entitywriter
 from ontobio.io import gaference
 from ontobio.rdfgen import assoc_rdfgen
 from ontobio.rdfgen.gocamgen.gocam_builder import GoCamBuilder, AssocExtractor, load_model_annotations
+from ontobio.rdfgen.gocamgen import model_batch
+from ontobio.rdfgen.gocamgen.errors import GocamgenException
 from ontobio.validation import metadata
 from ontobio.validation import tools
 from ontobio.validation import rules
@@ -992,6 +995,72 @@ def gpad2gocams(ctx, gpad_path, gpi_path, target, ontology, ttl, modelstate, gro
     if skipped_models:
         raise click.ClickException("{} model(s) not written: {}. See {}".format(
             len(skipped_models), ", ".join(skipped_models), report_path))
+
+
+@cli.command()
+@click.pass_context
+@click.option("--gpad_dir", type=click.Path(exists=True, file_okay=False), required=True,
+              help="Folder of one-model GPAD 2.0 files named <model-id>.gpad, e.g. minerva's per-model export.")
+@click.option("--model_annotations_dir", type=click.Path(exists=True, file_okay=False), required=True,
+              help="Folder of the original Noctua models, <model-id>.ttl. Each new model gets the model-level "
+                   "annotations (title, state, taxon, contributors, dates, comments, ...) of its original, plus "
+                   "annotation-editor-sae true.")
+@click.option("--target", "-t", type=click.Path(file_okay=False), required=True,
+              help="Folder for the new models, <model-id>.ttl. Only complete models are written here.")
+@click.option("--ontology", "-o", type=click.Path(exists=True), required=True, multiple=True)
+@click.option("--incomplete_dir", type=click.Path(file_okay=False), default=None,
+              help="Folder for models gocamgen could only translate in part. Not written anywhere if omitted.")
+@click.option("--report", type=click.Path(dir_okay=False), default=None,
+              help="Results TSV, one row per GPAD: Model ID, Status (converted, incomplete, failed, "
+                   "no_annotations), Annotations, Detail. Default: <target>/gocamgen_results.tsv")
+@click.option("--jobs", "-j", type=click.IntRange(min=1), default=1,
+              help="Worker processes. The ontologies are loaded once and shared.")
+@click.option("--gpi_path", "-i", type=click.Path(exists=True), default=None,
+              help="Optional GPI: a model annotating a gene missing from it fails.")
+def gpads2gocams(ctx, gpad_dir, model_annotations_dir, target, ontology, incomplete_dir, report, jobs, gpi_path):
+    """
+    Regenerate many Noctua models from their GPAD exports: gpad2gocams --group_by_model --model_annotations for
+    a folder of one-model GPAD files, with the ontologies loaded once. A model that cannot be converted is
+    reported and skipped; the others are still written. Fails only if nothing was converted.
+    """
+    gpad_paths = sorted(os.path.join(gpad_dir, f) for f in os.listdir(gpad_dir) if f.endswith(".gpad"))
+    if not gpad_paths:
+        raise click.ClickException("No .gpad files in {}".format(gpad_dir))
+    report = report or os.path.join(target, "gocamgen_results.tsv")
+    for d in [target, incomplete_dir, os.path.dirname(os.path.abspath(report))]:
+        if d:
+            os.makedirs(d, exist_ok=True)
+
+    click.echo("Loading ontologies: {}".format(", ".join(ontology)))
+    ontology_graph = OntologyFactory().create(ontology[0], ignore_cache=True)
+    for ont in ontology[1:]:
+        ontology_graph.merge([OntologyFactory().create(ont, ignore_cache=True)])
+    parser_config = assocparser.AssocParserConfig(ontology=ontology_graph, gpi_authority_path=gpi_path)
+    try:
+        model_batch.preload_lookups()
+    except GocamgenException as ex:
+        raise click.ClickException(str(ex))
+
+    def summary(counts):
+        return ", ".join("{} {}".format(counts[s], s) for s in model_batch.STATUSES)
+
+    start = time.time()
+
+    def progress(done, total, counts):
+        if done % 500 == 0 or done == total:
+            click.echo("{}/{} models in {:.0f}s: {}".format(done, total, time.time() - start, summary(counts)))
+
+    click.echo("Converting {} GPAD files with {} job(s)".format(len(gpad_paths), jobs))
+    try:
+        results = model_batch.convert_model_gpads(gpad_paths, model_annotations_dir, target, parser_config,
+                                                  incomplete_dir=incomplete_dir, jobs=jobs, progress=progress)
+    except GocamgenException as ex:
+        raise click.ClickException(str(ex))
+    model_batch.write_results(results, report)
+    counts = model_batch.count_by_status(results)
+    click.echo("Done: {}. Results: {}".format(summary(counts), report))
+    if not counts[model_batch.STATUS_CONVERTED]:
+        raise click.ClickException("No model was converted. See {}".format(report))
 
 
 @cli.command()
