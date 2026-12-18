@@ -105,8 +105,11 @@ class GoCamBuilder:
         else:
             genes = sorted({self.parent_entity(s) for s in subject_ids})
             model_title = "; ".join(self.model_title(g) for g in genes)
-        # Noctua GPAD exports already carry IPI binding partners as has_input extensions
-        model = self._translate(model_id, model_title, assocs, with_from_as_input=False)
+        # Noctua GPAD exports already carry IPI binding partners as has_input extensions,
+        # and their extensions are the edges of the annotation's own node: put each one
+        # back there, without splitting or nesting repeated occurs_in / part_of.
+        model = self._translate(model_id, model_title, assocs, with_from_as_input=False,
+                                nest_repeated_extensions=False)
         if self.model_annotations is not None:
             self.replace_model_annotations(model)
         if self.model_comment:
@@ -121,7 +124,8 @@ class GoCamBuilder:
             model.graph.add(triple)
         model.declare_annotation_editor_sae()
 
-    def _translate(self, model_id: str, model_title: str, assocs: List[GoAssociation], with_from_as_input=True):
+    def _translate(self, model_id: str, model_title: str, assocs: List[GoAssociation], with_from_as_input=True,
+                   nest_repeated_extensions=True):
         model = AssocGoCamModel(model_title,
                                 assocs,
                                 config=self.config,
@@ -129,7 +133,8 @@ class GoCamBuilder:
                                 gpi_entities=self.gpi_entities,
                                 model_id=model_id,
                                 modelstate=self.modelstate,
-                                with_from_as_input=with_from_as_input)
+                                with_from_as_input=with_from_as_input,
+                                nest_repeated_extensions=nest_repeated_extensions)
         model.go_aspector = self.aspector  # TODO: Grab aspect from ontology node
         model.translate()
 

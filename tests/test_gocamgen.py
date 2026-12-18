@@ -412,3 +412,82 @@ def test_nesting_order_puts_zebrafish_and_xenopus_anatomy_with_the_species_anato
 def test_nesting_order_names_the_term_of_an_ontology_it_has_no_place_for():
     with pytest.raises(ValueError, match=r"FOO:0000001.*occurs_in or part_of"):
         _sorted_nesting("CL:0000540", "FOO:0000001")
+
+
+OBO = "http://purl.obolibrary.org/obo/"
+OCCURS_IN = URIRef(OBO + "BFO_0000066")
+PART_OF = URIRef(OBO + "BFO_0000050")
+
+
+def _extension_assocs(extensions, term="GO:0004672"):
+    vals = ["MGI:MGI:1915834", "", "RO:0002327", term, "PMID:14627703", "ECO:0000314", "", "",
+            "2020-10-09", "MGI", extensions, ""]
+    report = assocparser.Report(group="unknown", dataset="unknown")
+    assocs = to_association(vals, report=report, version="2.0").associations
+    assert assocs, report.to_markdown()
+    return assocs
+
+
+def _typed_edges(model, relation):
+    """(subject class, object class) CURIE-ish pairs of the model's edges with this relation."""
+    def cls(node):
+        types = [str(t).replace(OBO, "").replace("_", ":") for t in model.graph.objects(node, RDF.type)
+                 if str(t).startswith(OBO)]
+        return types[0] if types else str(node)
+    return sorted((cls(s), cls(o)) for s, o in model.graph.subject_objects(relation))
+
+
+def _individuals_of(model, curie):
+    return set(model.graph.subjects(RDF.type, URIRef(OBO + curie.replace(":", "_"))))
+
+
+@pytest.mark.parametrize("anatomy", ["EMAPA:16894", "ZFA:0000008", "XAO:0000010", "FBbt:00005106"])
+def test_model_from_model_id_attaches_every_occurs_in_to_the_annotation_node(anatomy):
+    # GPADs exported from a model: extensions are edges of the annotation's own node,
+    # so they go back there as they are -- no nesting (CL part_of anatomy), whatever
+    # the ontology of the terms.
+    assocs = _extension_assocs("BFO:0000066(CL:0000540),BFO:0000066({})".format(anatomy))
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", assocs, nquads=True)
+
+    assert model is not None, builder.errors.errors
+    assert _typed_edges(model, OCCURS_IN) == sorted([("GO:0004672", "CL:0000540"), ("GO:0004672", anatomy)])
+    assert _typed_edges(model, PART_OF) == []
+    assert len(_individuals_of(model, "GO:0004672")) == 1
+
+
+def test_model_from_model_id_does_not_split_occurs_in_of_one_ontology():
+    # Two occurs_in terms of the same ontology stay on the one annotation node; the
+    # per-gene translation makes two copies of the annotation, one per term.
+    assocs = _extension_assocs("BFO:0000066(CL:0000540),BFO:0000066(CL:0000127)")
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", assocs, nquads=True)
+
+    assert model is not None, builder.errors.errors
+    [mf] = _individuals_of(model, "GO:0004672")
+    assert _typed_edges(model, OCCURS_IN) == [("GO:0004672", "CL:0000127"), ("GO:0004672", "CL:0000540")]
+    assert {s for s, _ in model.graph.subject_objects(OCCURS_IN)} == {mf}
+
+
+def test_model_from_model_id_attaches_every_part_of_to_the_annotation_node():
+    assocs = _extension_assocs("BFO:0000050(GO:0006468),BFO:0000050(GO:0007165)")
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", assocs, nquads=True)
+
+    assert model is not None, builder.errors.errors
+    assert _typed_edges(model, PART_OF) == [("GO:0004672", "GO:0006468"), ("GO:0004672", "GO:0007165")]
+
+
+def test_per_gene_model_still_nests_repeated_occurs_in():
+    # The MOD-GPAD (per gene) translation is unchanged: MF occurs_in CL part_of EMAPA
+    assocs = _extension_assocs("BFO:0000066(CL:0000540),BFO:0000066(EMAPA:16894)")
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model("MGI:MGI:1915834", assocs, nquads=True)
+
+    assert model is not None, builder.errors.errors
+    assert _typed_edges(model, OCCURS_IN) == [("GO:0004672", "CL:0000540")]
+    assert _typed_edges(model, PART_OF) == [("CL:0000540", "EMAPA:16894")]

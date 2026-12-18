@@ -555,8 +555,15 @@ def relation_equals(rel_a, rel_b):
 class AssocGoCamModel(GoCamModel):
     ENABLES_O_RELATION_LOOKUP = {}
 
-    def __init__(self, modeltitle, assocs: List[GoAssociation], config: AssocParserConfig=None, connection_relations=None, store=None, gpi_entities=None, model_id=None, modelstate=None, with_from_as_input=True):
+    def __init__(self, modeltitle, assocs: List[GoAssociation], config: AssocParserConfig=None, connection_relations=None, store=None, gpi_entities=None, model_id=None, modelstate=None, with_from_as_input=True,
+                 nest_repeated_extensions=True):
         GoCamModel.__init__(self, modeltitle, connection_relations, store, model_id=model_id, modelstate=modelstate)
+        # True (MOD GPADs): an annotation with several occurs_in terms of one ontology is
+        # split into one copy per term, and repeated occurs_in / part_of extensions are
+        # chained from specific to general (MF occurs_in CL part_of EMAPA).
+        # False (GPADs exported from a model): every extension is an edge of the
+        # annotation's anchor node, as it was in the model.
+        self.nest_repeated_extensions = nest_repeated_extensions
         self.ontology = config.ontology
         self.associations = collapsed_assoc.CollapsedAssociationSet(ontology=self.ontology, gpi_entities=gpi_entities,
                                                                     with_from_as_input=with_from_as_input)
@@ -623,7 +630,7 @@ class AssocGoCamModel(GoCamModel):
                 # Split on those multiple occurs_in(same NS) extensions
                 # TODO: Cleanup/refactor this splitting into separate method
                 extension_sets_to_remove = []
-                for uo in annotation_extensions:
+                for uo in (annotation_extensions if self.nest_repeated_extensions else []):
                     # Grab occurs_in's
                     # Make a new uo if situation found
                     occurs_in_exts: List[ExtensionUnit] = [ext for ext in uo.elements if relation_equals(ext.relation,
@@ -667,7 +674,8 @@ class AssocGoCamModel(GoCamModel):
                     intersection_extensions: List[ExtensionUnit] = collapsed_assoc.dedupe_extensions(uo.elements)
 
                     # Nesting repeated extension relations (i.e. occurs_in, part_of)
-                    ext_rels_to_nest = ['occurs_in', 'part_of']  # Switch to turn on/off extension nesting
+                    # Switch to turn on/off extension nesting
+                    ext_rels_to_nest = ['occurs_in', 'part_of'] if self.nest_repeated_extensions else []
                     for ertn in ext_rels_to_nest:
                         nest_exts = [ext for ext in intersection_extensions if relation_equals(ext.relation, ertn)]
                         if len(nest_exts) > 1:
