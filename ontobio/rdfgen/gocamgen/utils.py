@@ -23,11 +23,19 @@ def contract_uri_wrapper(id):
     return uri
 
 
+# From most specific to most general. The species anatomy ontologies (WBbt, EMAPA, ZFA,
+# XAO) come after a cell type and before UBERON.
+ONTOLOGY_ORDER = {'SO': 1, 'GO': 2, 'CL': 3, 'WBbt': 4, 'EMAPA': 5, 'ZFA': 5, 'XAO': 5, 'UBERON': 6}
+
+
 def sort_terms_by_ontology_specificity(terms: List[Curie]):
     # Used primarily for sorting occurs_in annotation extensions
     # What's first? EMAPA or UBERON? Shouldn't matter for extensions since assertion
     # should chain occurs_in to both EMAPA and UBERON (They would be split into separate assertions or thrown out)
-    ONTOLOGY_ORDER = {'SO': 1, 'GO': 2, 'CL': 3, 'WBbt': 4, 'EMAPA': 5, 'UBERON': 6}  # From most specific to most general
+    for t in terms:
+        if t.namespace not in ONTOLOGY_ORDER:
+            raise ValueError("{}: no nesting order for ontology '{}' among repeated occurs_in or part_of "
+                             "extensions (known: {})".format(t, t.namespace, ", ".join(ONTOLOGY_ORDER)))
     terms.sort(key=lambda t: ONTOLOGY_ORDER[t.namespace])
 
     return terms

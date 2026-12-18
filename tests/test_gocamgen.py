@@ -385,3 +385,30 @@ def test_make_model_turns_ipi_binding_with_from_into_has_input():
     has_input_edges = [(s, o) for s, o in model.graph.subject_objects(URIRef("http://purl.obolibrary.org/obo/RO_0002233"))
                        if o in partners]
     assert len(has_input_edges) == 1
+
+
+def _sorted_nesting(*terms):
+    from ontobio.model.association import Curie
+    from ontobio.rdfgen.gocamgen.utils import sort_terms_by_ontology_specificity
+    return [str(t) for t in sort_terms_by_ontology_specificity([Curie.from_str(t) for t in terms])]
+
+
+def test_nesting_order_of_extension_terms_is_unchanged_for_known_ontologies():
+    assert _sorted_nesting("UBERON:0000955", "EMAPA:16894", "WBbt:0005062", "CL:0000540",
+                           "GO:0005634", "SO:0000704") == [
+        "SO:0000704", "GO:0005634", "CL:0000540", "WBbt:0005062", "EMAPA:16894", "UBERON:0000955"]
+
+
+@pytest.mark.parametrize("anatomy_term", ["ZFA:0000008", "XAO:0000010"])
+def test_nesting_order_puts_zebrafish_and_xenopus_anatomy_with_the_species_anatomy(anatomy_term):
+    # occurs_in(CL),occurs_in(ZFA) on one annotation used to raise KeyError: 'ZFA'
+    # (and 'XAO'), failing the whole model. They nest like WBbt and EMAPA: after a
+    # cell type, before UBERON.
+    assert _sorted_nesting("UBERON:0000955", anatomy_term, "CL:0000540") == [
+        "CL:0000540", anatomy_term, "UBERON:0000955"]
+    assert _sorted_nesting(anatomy_term, "GO:0005634") == ["GO:0005634", anatomy_term]
+
+
+def test_nesting_order_names_the_term_of_an_ontology_it_has_no_place_for():
+    with pytest.raises(ValueError, match=r"FOO:0000001.*occurs_in or part_of"):
+        _sorted_nesting("CL:0000540", "FOO:0000001")
