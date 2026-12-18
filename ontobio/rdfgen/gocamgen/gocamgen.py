@@ -126,6 +126,20 @@ class Annoton():
         self.individuals = {}
 
 
+def contributor_literal(contributor_id: str) -> str:
+    """
+    The dc:contributor value Noctua models carry for a GPAD contributor-id. GPAD 2.0 gives person IDs as CURIEs
+    (minerva's export writes "orcid:0000-0001-5831-7439" and "goc:zfin_curators"), while the models hold
+    "https://orcid.org/0000-0001-5831-7439" and "GOC:zfin_curators". Any other value is returned as it is.
+    """
+    prefix, sep, local_id = contributor_id.partition(":")
+    if sep and prefix.lower() == "orcid":
+        return "https://orcid.org/" + local_id
+    if sep and prefix.lower() == "goc":
+        return "GOC:" + local_id
+    return contributor_id
+
+
 class GoCamEvidence:
     DEFAULT_CONTRIBUTOR = "http://orcid.org/0000-0002-6659-0416"
     DEFAULT_PROVIDED_BY = "http://geneontology.org"  # GO in groups.yaml
@@ -148,7 +162,7 @@ class GoCamEvidence:
         source_line = annot.source_line.rstrip().replace("\t", " ")
         contributors = []
         if "contributor-id" in annot.annotation_properties:
-            contributors = annot.annotation_properties["contributor-id"]
+            contributors = [contributor_literal(c) for c in annot.annotation_properties["contributor-id"]]
         if len(contributors) == 0:
             contributors = [GoCamEvidence.DEFAULT_CONTRIBUTOR]
 

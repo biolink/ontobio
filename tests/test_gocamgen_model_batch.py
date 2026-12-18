@@ -352,3 +352,34 @@ def test_preload_lookups_skips_what_is_loaded(monkeypatch):
     monkeypatch.setattr(gocamgen.GROUPS_HELPER, "load_groups", fail)
 
     model_batch.preload_lookups()
+
+
+@pytest.mark.parametrize("contributor_id,expected", [
+    ("orcid:0000-0001-5831-7439", "https://orcid.org/0000-0001-5831-7439"),
+    ("ORCID:0000-0001-5831-7439", "https://orcid.org/0000-0001-5831-7439"),
+    ("goc:zfin_curators", "GOC:zfin_curators"),
+    ("GOC:zfin_curators", "GOC:zfin_curators"),
+    ("https://orcid.org/0000-0002-9074-3507", "https://orcid.org/0000-0002-9074-3507"),
+    ("http://orcid.org/0000-0002-9074-3507", "http://orcid.org/0000-0002-9074-3507"),
+    ("SynGO:SynGO-pim", "SynGO:SynGO-pim"),
+])
+def test_contributor_literal(contributor_id, expected):
+    assert gocamgen.contributor_literal(contributor_id) == expected
+
+
+def test_contributor_curies_of_the_gpad_are_written_as_noctua_writes_them(dirs):
+    # minerva's GPAD export turns "https://orcid.org/<id>" into "orcid:<id>" and "GOC:<name>" into "goc:<name>"
+    line = _gpad_line("MGI:MGI:1915834", "5824c51a00000007").rstrip("\n") + \
+        "|contributor-id=orcid:0000-0001-5831-7439|contributor-id=goc:zfin_curators\n"
+    gpad = dirs.add("5824c51a00000007", lines=[line])
+
+    results = dirs.convert([gpad])
+
+    assert [r.status for r in results] == [model_batch.STATUS_CONVERTED]
+    written = Graph().parse(str(dirs.target / "5824c51a00000007.ttl"), format="turtle")
+    by_subject = {}
+    for s, o in written.subject_objects(DC.contributor):
+        by_subject.setdefault(s, set()).add(str(o))
+    assert len(by_subject) > 1  # individuals, evidence and axioms
+    assert set(map(frozenset, by_subject.values())) == \
+        {frozenset(["https://orcid.org/0000-0001-5831-7439", "GOC:zfin_curators"])}
