@@ -42,6 +42,12 @@ class GoAssocWithFrom:
 
 
 class CollapsedAssociationSet:
+    """
+    The annotations going into a model, one CollapsedAssociation per annotation line (and per alternative
+    with/from of a line). Lines are no longer collapsed: two lines for the same gene product, relation, term and
+    extensions used to share one subgraph with several evidence on each edge. Each now gets its own subgraph, so
+    an edge never has more than one evidence. The class names are kept from when they were collapsed.
+    """
     def __init__(self, ontology, gpi_entities, with_from_as_input=True):
         self.collapsed_associations = []
         self.assoc_dict = {}
@@ -50,45 +56,15 @@ class CollapsedAssociationSet:
         # If False, IPI binding with/froms stay evidence only and never become has_input partners
         self.with_from_as_input = with_from_as_input
 
-    def collapse_annotations(self, associations: List[GoAssociation]):
-        # Here we shall decide the distinct assertion instances going into the model
-        # This will reduce/eliminate need to SPARQL model graph
-        # Group by:
-        # 		1. ID
-        # 		2. qualifiers (normalize order; any array gotta do this)
-        # 		3. primary term
-        # 		4. With/From (if primary term is BINDING_ROOT or descendant)
-        # 		5. Extensions
-        # 	Collapse multiple:
-        # 		1. Reference
-        # 		2. Evidence Code
-        #       3. With/From (if primary term is not BINDING_ROOT or descendant)
-        # 		4. Source line
-        # 		5. Date
-        # 		6. Assigned by
-        # 		7. Properties
+    def add_associations(self, associations: List[GoAssociation]):
+        # One assertion instance (subgraph) in the model per annotation line, and per alternative
+        # ("|"-separated) with/from of a line. Nothing is merged, also not identical lines.
         for a in associations:
             separated_with_froms: List[GoAssocWithFrom] = self.get_with_froms(a)
-            cas = []
             for wf in separated_with_froms:
-                ca = self.find_or_create_collapsed_association(a, wf)
-                association_line = CollapsedAssociationLine(a, wf.line)
-                ca.lines.append(association_line)
-                cas.append(ca)
-
-    def find_or_create_collapsed_association(self, association: GoAssociation, with_from: GoAssocWithFrom):
-        ca = self.find_by_go_association(association, with_from)
-        if ca:
-            return ca
-        else:
-            ca = CollapsedAssociation(association, with_from)
-            self.collapsed_associations.append(ca)
-            return ca
-
-    def find_by_go_association(self, association: GoAssociation, with_from: GoAssocWithFrom):
-        for ca in self.collapsed_associations:
-            if ca.header_data_matches(association, with_from):
-                return ca
+                ca = CollapsedAssociation(a, wf)
+                ca.lines.append(CollapsedAssociationLine(a, wf.line))
+                self.collapsed_associations.append(ca)
 
     def __iter__(self):
         return iter(self.collapsed_associations)
@@ -145,17 +121,7 @@ class CollapsedAssociation:
         self.qualifiers = sorted(association.qualifiers, key=lambda q: str(q))
         self.with_froms = sorted(with_from.header)
         self.object_extensions = association.object_extensions
-        self.lines: List[CollapsedAssociationLine] = []
-
-    def header_data_matches(self, association: GoAssociation, with_from: GoAssocWithFrom):
-        if self.subject_id() == str(association.subject.id) and \
-           self.object_id() == str(association.object.id) and \
-           self.negated == association.negated and \
-           self.qualifiers == sorted(association.qualifiers, key=lambda q: str(q)) and \
-           self.object_extensions == association.object_extensions and \
-           self.with_froms == sorted(with_from.header):
-            return True
-        return False
+        self.lines: List[CollapsedAssociationLine] = []  # always one: see CollapsedAssociationSet
 
     def subject_id(self):
         return str(self.subject.id)

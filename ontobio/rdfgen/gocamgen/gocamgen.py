@@ -581,7 +581,7 @@ class AssocGoCamModel(GoCamModel):
         self.ontology = config.ontology
         self.associations = collapsed_assoc.CollapsedAssociationSet(ontology=self.ontology, gpi_entities=gpi_entities,
                                                                     with_from_as_input=with_from_as_input)
-        self.associations.collapse_annotations(assocs)
+        self.associations.add_associations(assocs)
         self.go_aspector = None  # TODO: Can I always grab aspect from ontology term DS
         self.default_contributor = "http://orcid.org/0000-0002-6659-0416"
         self.contributors = set()

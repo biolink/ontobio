@@ -58,13 +58,9 @@ def test_get_with_froms():
            with_froms[1].header == [] and \
            with_froms[1].line == ["FAKE:12345"]
 
-    # Test merging of same-header with/from values in different order
-    ca_set = collapsed_assoc.CollapsedAssociationSet(GO_ONTO, gpi_ents)
-    header1 = collapsed_assoc.GoAssocWithFrom(header=["MGI:MGI:1915834", "FAKE:12345"])
-    header2 = collapsed_assoc.GoAssocWithFrom(header=["FAKE:12345", "MGI:MGI:1915834"])
-    ca_set.find_or_create_collapsed_association(go_assoc, with_from=header1)
-    ca_set.find_or_create_collapsed_association(go_assoc, with_from=header2)
-    assert len(ca_set.collapsed_associations) == 1 and ca_set.collapsed_associations[0].with_froms == ["FAKE:12345", "MGI:MGI:1915834"]
+    # Header with/from values are kept in a fixed order
+    header = collapsed_assoc.GoAssocWithFrom(header=["MGI:MGI:1915834", "FAKE:12345"])
+    assert collapsed_assoc.CollapsedAssociation(go_assoc, header).with_froms == ["FAKE:12345", "MGI:MGI:1915834"]
 
 
 def test_ref_picker():
@@ -491,3 +487,77 @@ def test_per_gene_model_still_nests_repeated_occurs_in():
     assert model is not None, builder.errors.errors
     assert _typed_edges(model, OCCURS_IN) == [("GO:0004672", "CL:0000540")]
     assert _typed_edges(model, PART_OF) == [("CL:0000540", "EMAPA:16894")]
+
+
+def _assocs_from_lines(*lines):
+    report = assocparser.Report(group="unknown", dataset="unknown")
+    assocs = []
+    for vals in lines:
+        assocs = assocs + to_association(list(vals), report=report, version="2.0").associations
+    assert len(assocs) == len(lines), report.to_markdown()
+    return assocs
+
+
+def _line(eco="ECO:0000314", ref="PMID:14627703", with_from="", term="GO:0004672", extensions=""):
+    return ["MGI:MGI:1915834", "", "RO:0002327", term, ref, eco, with_from, "", "2020-10-09", "MGI", extensions, ""]
+
+
+def _model_for(assocs, per_gene):
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+    if per_gene:
+        return builder.make_model("MGI:MGI:1915834", assocs, nquads=True)
+    return builder.make_model_from_model_id("random_model_4", assocs, nquads=True)
+
+
+def _evidence_per_axiom(model):
+    """Number of lego:evidence values of each reified edge (owl:Axiom) of the model."""
+    return sorted(len(list(model.graph.objects(axiom, LEGO_EVIDENCE)))
+                  for axiom in model.graph.subjects(RDF.type, OWL.Axiom))
+
+
+LEGO_EVIDENCE = URIRef("http://geneontology.org/lego/evidence")
+ENABLED_BY = URIRef("http://purl.obolibrary.org/obo/RO_0002333")
+
+
+def test_annotation_lines_are_not_collapsed():
+    # Same gene, relation, term and extensions; only the evidence differs
+    assocs = _assocs_from_lines(_line(eco="ECO:0000314"), _line(eco="ECO:0000315"), _line(ref="PMID:11111111"))
+    ca_set = collapsed_assoc.CollapsedAssociationSet(GO_ONTO, None)
+
+    ca_set.add_associations(assocs)
+
+    assert [len(ca.lines) for ca in ca_set] == [1, 1, 1]
+    assert [ca.lines[0].evidence_code for ca in ca_set] == ["ECO:0000314", "ECO:0000315", "ECO:0000314"]
+
+
+@pytest.mark.parametrize("per_gene", [True, False], ids=["per-gene model", "model from model ID"])
+def test_same_annotation_with_different_evidence_makes_one_subgraph_per_line(per_gene):
+    assocs = _assocs_from_lines(_line(eco="ECO:0000314", extensions="BFO:0000066(GO:0005829)"),
+                                _line(eco="ECO:0000315", extensions="BFO:0000066(GO:0005829)"))
+
+    model = _model_for(assocs, per_gene)
+
+    assert len(_individuals_of(model, "GO:0004672")) == 2
+    assert len(list(model.graph.subject_objects(ENABLED_BY))) == 2
+    # Two annotations of two edges (enabled_by, occurs_in), each edge with its own single evidence
+    assert _evidence_per_axiom(model) == [1, 1, 1, 1]
+    assert len(set(model.graph.objects(None, LEGO_EVIDENCE))) == 4
+
+
+@pytest.mark.parametrize("per_gene", [True, False], ids=["per-gene model", "model from model ID"])
+def test_identical_annotation_lines_are_not_merged(per_gene):
+    model = _model_for(_assocs_from_lines(_line(), _line()), per_gene)
+
+    assert len(_individuals_of(model, "GO:0004672")) == 2
+    assert _evidence_per_axiom(model) == [1, 1]
+
+
+@pytest.mark.parametrize("per_gene", [True, False], ids=["per-gene model", "model from model ID"])
+def test_alternative_with_froms_of_one_line_never_share_an_edge(per_gene):
+    assocs = _assocs_from_lines(_line(eco="ECO:0000316", with_from="MGI:MGI:1929608|MGI:MGI:1915835"))
+
+    model = _model_for(assocs, per_gene)
+
+    assert _evidence_per_axiom(model) == [1, 1]
+    withs = sorted(str(o) for o in model.graph.objects(None, URIRef("http://geneontology.org/lego/evidence-with")))
+    assert withs == ["MGI:MGI:1915835", "MGI:MGI:1929608"]
