@@ -107,9 +107,11 @@ class GoCamBuilder:
             model_title = "; ".join(self.model_title(g) for g in genes)
         # Noctua GPAD exports already carry IPI binding partners as has_input extensions,
         # and their extensions are the edges of the annotation's own node: put each one
-        # back there, without splitting or nesting repeated occurs_in / part_of.
+        # back there, without splitting or nesting repeated occurs_in / part_of. Each line is
+        # one evidence of the model: its with/from is kept whole ("A|B" is not split).
         model = self._translate(model_id, model_title, assocs, with_from_as_input=False,
-                                nest_repeated_extensions=False, translate_extension_relations=False)
+                                nest_repeated_extensions=False, translate_extension_relations=False,
+                                split_with_froms=False)
         if self.model_annotations is not None:
             self.replace_model_annotations(model)
         if self.model_comment:
@@ -125,7 +127,7 @@ class GoCamBuilder:
         model.declare_annotation_editor_sae()
 
     def _translate(self, model_id: str, model_title: str, assocs: List[GoAssociation], with_from_as_input=True,
-                   nest_repeated_extensions=True, translate_extension_relations=True):
+                   nest_repeated_extensions=True, translate_extension_relations=True, split_with_froms=True):
         model = AssocGoCamModel(model_title,
                                 assocs,
                                 config=self.config,
@@ -135,7 +137,8 @@ class GoCamBuilder:
                                 modelstate=self.modelstate,
                                 with_from_as_input=with_from_as_input,
                                 nest_repeated_extensions=nest_repeated_extensions,
-                                translate_extension_relations=translate_extension_relations)
+                                translate_extension_relations=translate_extension_relations,
+                                split_with_froms=split_with_froms)
         model.go_aspector = self.aspector  # TODO: Grab aspect from ontology node
         model.translate()
 

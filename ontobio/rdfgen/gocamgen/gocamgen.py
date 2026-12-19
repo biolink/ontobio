@@ -570,7 +570,7 @@ class AssocGoCamModel(GoCamModel):
     ENABLES_O_RELATION_LOOKUP = {}
 
     def __init__(self, modeltitle, assocs: List[GoAssociation], config: AssocParserConfig=None, connection_relations=None, store=None, gpi_entities=None, model_id=None, modelstate=None, with_from_as_input=True,
-                 nest_repeated_extensions=True, translate_extension_relations=True):
+                 nest_repeated_extensions=True, translate_extension_relations=True, split_with_froms=True):
         GoCamModel.__init__(self, modeltitle, connection_relations, store, model_id=model_id, modelstate=modelstate)
         # True (MOD GPADs): an annotation with several occurs_in terms of one ontology is
         # split into one copy per term, and repeated occurs_in / part_of extensions are
@@ -587,7 +587,8 @@ class AssocGoCamModel(GoCamModel):
         self.translate_extension_relations = translate_extension_relations
         self.ontology = config.ontology
         self.associations = collapsed_assoc.CollapsedAssociationSet(ontology=self.ontology, gpi_entities=gpi_entities,
-                                                                    with_from_as_input=with_from_as_input)
+                                                                    with_from_as_input=with_from_as_input,
+                                                                    split_with_froms=split_with_froms)
         self.associations.add_associations(assocs)
         self.go_aspector = None  # TODO: Can I always grab aspect from ontology term DS
         self.default_contributor = "http://orcid.org/0000-0002-6659-0416"

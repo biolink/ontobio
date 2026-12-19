@@ -552,15 +552,42 @@ def test_identical_annotation_lines_are_not_merged(per_gene):
     assert _evidence_per_axiom(model) == [1, 1]
 
 
-@pytest.mark.parametrize("per_gene", [True, False], ids=["per-gene model", "model from model ID"])
-def test_alternative_with_froms_of_one_line_never_share_an_edge(per_gene):
+def _evidence_withs(model):
+    return sorted(str(o) for o in model.graph.objects(None, URIRef("http://geneontology.org/lego/evidence-with")))
+
+
+def test_per_gene_model_makes_one_subgraph_per_alternative_with_from():
+    # In a MOD GPAD the "|"-separated with/froms are separate pieces of evidence
     assocs = _assocs_from_lines(_line(eco="ECO:0000316", with_from="MGI:MGI:1929608|MGI:MGI:1915835"))
 
-    model = _model_for(assocs, per_gene)
+    model = _model_for(assocs, per_gene=True)
 
+    assert len(_individuals_of(model, "GO:0004672")) == 2
     assert _evidence_per_axiom(model) == [1, 1]
-    withs = sorted(str(o) for o in model.graph.objects(None, URIRef("http://geneontology.org/lego/evidence-with")))
-    assert withs == ["MGI:MGI:1915835", "MGI:MGI:1929608"]
+    assert _evidence_withs(model) == ["MGI:MGI:1915835", "MGI:MGI:1929608"]
+
+
+@pytest.mark.parametrize("with_from", [
+    "MGI:MGI:1929608|MGI:MGI:1915835",
+    "MGI:MGI:1929608,MGI:MGI:1915835",  # not sorted
+    "MGI:MGI:1929608,MGI:MGI:1915835|MGI:MGI:1915834",
+    "MGI:MGI:1929608",
+])
+def test_model_from_model_id_keeps_the_with_from_of_a_line_on_one_evidence(with_from):
+    # A GPAD exported from a model has one line per evidence, with the evidence's with/from as it is in the model
+    assocs = _assocs_from_lines(_line(eco="ECO:0000316", with_from=with_from))
+
+    model = _model_for(assocs, per_gene=False)
+
+    assert len(_individuals_of(model, "GO:0004672")) == 1
+    assert _evidence_per_axiom(model) == [1]
+    assert _evidence_withs(model) == [with_from]
+
+
+def test_model_from_model_id_without_with_from_has_no_evidence_with():
+    model = _model_for(_assocs_from_lines(_line()), per_gene=False)
+
+    assert _evidence_withs(model) == []
 
 
 def _edges(model, relation_curie):

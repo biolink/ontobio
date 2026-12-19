@@ -2,7 +2,7 @@ import logging
 from typing import List
 from ontobio.io import assocparser
 from ontobio.io.gpadparser import GpadParser
-from ontobio.model.association import GoAssociation, Date
+from ontobio.model.association import ConjunctiveSet, GoAssociation, Date
 from ontobio.rdfgen.gocamgen import errors
 from ontobio import ecomap
 
@@ -48,13 +48,18 @@ class CollapsedAssociationSet:
     extensions used to share one subgraph with several evidence on each edge. Each now gets its own subgraph, so
     an edge never has more than one evidence. The class names are kept from when they were collapsed.
     """
-    def __init__(self, ontology, gpi_entities, with_from_as_input=True):
+    def __init__(self, ontology, gpi_entities, with_from_as_input=True, split_with_froms=True):
         self.collapsed_associations = []
         self.assoc_dict = {}
         self.go_ontology = ontology
         self.gpi_entities = gpi_entities
         # If False, IPI binding with/froms stay evidence only and never become has_input partners
         self.with_from_as_input = with_from_as_input
+        # True (MOD GPADs): the "|"-separated with/froms of a line are separate pieces of evidence, each
+        # with its own subgraph.
+        # False (GPADs exported from a model): a line is one evidence of the model, and its with/from
+        # ("A|B", "A,B") is that evidence's with/from as it is. Then with/froms never become has_input partners.
+        self.split_with_froms = split_with_froms
 
     def add_associations(self, associations: List[GoAssociation]):
         # One assertion instance (subgraph) in the model per annotation line, and per alternative
@@ -73,6 +78,9 @@ class CollapsedAssociationSet:
         # The craziest example:
         # MGI:1  GO:0005515  IPI  PR:1,PR:2|WEIRD:1,PR:3|MGI:2
         with_from_ds = annot.evidence.with_support_from
+        if not self.split_with_froms:
+            with_from = ConjunctiveSet.list_to_str(with_from_ds)
+            return [GoAssocWithFrom(line=[with_from] if with_from else [])]
 
         # Now arrange these into "header" and "line" values
         eco_code = str(annot.evidence.type)
