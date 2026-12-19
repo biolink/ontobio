@@ -16,7 +16,7 @@ from typing import Callable, Dict, List, Optional
 from rdflib import plugin
 from rdflib.store import Store
 
-from ontobio.io.assocparser import AssocParserConfig
+from ontobio.io.assocparser import AssocParserConfig, OBSOLETE_CLASS_KEPT_MESSAGE
 from ontobio.rdfgen.gocamgen import gocamgen
 from ontobio.rdfgen.gocamgen.errors import GeneErrorSet, GocamgenException
 from ontobio.rdfgen.gocamgen.gocam_builder import AssocExtractor, GoCamBuilder, load_model_annotations
@@ -128,6 +128,11 @@ def convert_model_gpad(gpad_path: str, model_annotations_dir: str, target_dir: s
                 _write_model(model, incomplete_dir, model_id)
             return result(STATUS_INCOMPLETE, "; ".join(str(e) for e in model.errors))
         _write_model(model, target_dir, model_id)
+        # Obsolete terms the parser was told to keep (keep_obsolete_classes) are in the model as they were
+        kept_obsolete = sorted({m["obj"] for m in extractor.gpad_parser.report.messages
+                                if m.get("message") == OBSOLETE_CLASS_KEPT_MESSAGE})
+        if kept_obsolete:
+            return result(STATUS_CONVERTED, "Obsolete term(s) kept: {}".format(", ".join(kept_obsolete)))
         return result(STATUS_CONVERTED)
     except GocamgenException as ex:
         return result(STATUS_FAILED, str(ex))

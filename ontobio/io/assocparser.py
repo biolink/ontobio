@@ -205,11 +205,19 @@ class RuleSet:
         return rule in self.rules
 
 
+# Message of the warning reported for an obsolete class that is kept (AssocParserConfig.keep_obsolete_classes)
+OBSOLETE_CLASS_KEPT_MESSAGE = "Violates GORULE:0000020, kept as it is"
+
+
 class AssocParserConfig():
     """
     Configuration for an association parser
 
     rule_metadata: Dictionary of rule IDs to metadata pulled out by yamldown
+
+    keep_obsolete_classes: If True, an obsolete ontology class ID (term, GO extension term, GO with/from) is
+    kept as it is and reported as a warning: it is neither replaced (repair_obsoletes) nor a reason to reject
+    the line. For input that must come out with the terms it went in with, e.g. a GPAD exported from a model.
 
     rule_sets: an Iterable of integers representing 
     """
@@ -241,7 +249,8 @@ class AssocParserConfig():
                  extensions_constraints=None,
                  rule_contexts=[],
                  rule_set=None,
-                 allow_unmapped_eco=False):
+                 allow_unmapped_eco=False,
+                 keep_obsolete_classes=False):
 
         self.remove_double_prefixes=remove_double_prefixes
         self.ontology=ontology
@@ -278,6 +287,7 @@ class AssocParserConfig():
         else:
             self.rule_set = RuleSet(rule_set)
         self.allow_unmapped_eco = allow_unmapped_eco
+        self.keep_obsolete_classes = keep_obsolete_classes
 
 
         # This is a dictionary from ruleid: `gorule-0000001` to title strings
@@ -728,6 +738,11 @@ class AssocParser(object):
         if not ont.has_node(id):
             self.report.warning(line.line, Report.UNKNOWN_ID, id, "Class ID {} is not present in the ontology".format(id),
                 taxon=line.taxon, rule=27)
+            return id
+
+        if ont.is_obsolete(id) and self.config.keep_obsolete_classes:
+            self.report.warning(line.line, Report.OBSOLETE_CLASS, id, msg=OBSOLETE_CLASS_KEPT_MESSAGE,
+                taxon=line.taxon, rule=20)
             return id
 
         if ont.is_obsolete(id):

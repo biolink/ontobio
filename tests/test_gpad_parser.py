@@ -620,3 +620,56 @@ def test_gpi_check():
     assert result.skipped == True
     assert len([m for m in result.report.messages if m["level"] == "ERROR"]) == 5
     assert len(result.associations) == 0       
+
+def _obsolete_test_line(term="GO:0007155", extensions=""):
+    return "\t".join(["ZFIN", "ZFIN:ZDB-GENE-980526-362", "acts_upstream_of_or_within", term, "PMID:15494018",
+                      "ECO:0000305", "", "", "20041026", "ZFIN", extensions,
+                      "contributor=GOC:zfin_curators|model-state=production"])
+
+
+def _obsolete_test_parser(**config):
+    ont = OntologyFactory().create(ALT_ID_ONT)
+    return GpadParser(config=assocparser.AssocParserConfig(ontology=ont, rule_set=assocparser.RuleSet.ALL, **config))
+
+
+def _kept_obsolete_ids(parser):
+    return [m["obj"] for m in parser.report.messages
+            if m["type"] == assocparser.Report.OBSOLETE_CLASS and m["level"] == assocparser.Report.WARNING
+            and m["message"] == assocparser.OBSOLETE_CLASS_KEPT_MESSAGE]
+
+
+def test_obsolete_term_without_replacement_is_rejected_by_default():
+    parser = _obsolete_test_parser()
+
+    result = parser.parse_line(_obsolete_test_line(term="GO:0016458"))
+
+    assert result.associations == []
+
+
+def test_keep_obsolete_classes_keeps_a_term_without_replacement():
+    parser = _obsolete_test_parser(keep_obsolete_classes=True)
+
+    result = parser.parse_line(_obsolete_test_line(term="GO:0016458"))
+
+    assert [str(a.object.id) for a in result.associations] == ["GO:0016458"]
+    assert _kept_obsolete_ids(parser) == ["GO:0016458"]
+    assert not [m for m in parser.report.messages if m["level"] == assocparser.Report.ERROR]
+
+
+def test_keep_obsolete_classes_does_not_replace_a_term_that_has_a_replacement():
+    parser = _obsolete_test_parser(keep_obsolete_classes=True)
+
+    result = parser.parse_line(_obsolete_test_line(term="GO:0005913"))
+
+    assert [str(a.object.id) for a in result.associations] == ["GO:0005913"]
+    assert _kept_obsolete_ids(parser) == ["GO:0005913"]
+
+
+def test_keep_obsolete_classes_keeps_obsolete_extension_terms():
+    parser = _obsolete_test_parser(keep_obsolete_classes=True)
+
+    result = parser.parse_line(_obsolete_test_line(extensions="part_of(GO:0005913),occurs_in(GO:0016458)"))
+
+    [assoc] = result.associations
+    assert [str(e.term) for e in assoc.object_extensions[0].elements] == ["GO:0005913", "GO:0016458"]
+    assert _kept_obsolete_ids(parser) == ["GO:0005913", "GO:0016458"]

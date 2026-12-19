@@ -1039,7 +1039,10 @@ def gpads2gocams(ctx, gpad_dir, model_annotations_dir, target, ontology, incompl
     ontology_graph = OntologyFactory().create(ontology[0], ignore_cache=True)
     for ont in ontology[1:]:
         ontology_graph.merge([OntologyFactory().create(ont, ignore_cache=True)])
-    parser_config = assocparser.AssocParserConfig(ontology=ontology_graph, gpi_authority_path=gpi_path)
+    # The GPADs come from models: an obsolete term is put back in the model as it is, where the default
+    # would replace it or, without a replacement, reject the line and with it the whole model.
+    parser_config = assocparser.AssocParserConfig(ontology=ontology_graph, gpi_authority_path=gpi_path,
+                                                  keep_obsolete_classes=True)
     try:
         model_batch.preload_lookups()
     except GocamgenException as ex:

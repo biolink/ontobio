@@ -340,3 +340,20 @@ def test_gpads2gocams_fails_when_nothing_converted_but_writes_report(runner, tmp
     assert result.exit_code == 1
     assert "bbbb000000000002\tfailed" in report.read_text()
     assert list((tmp_path / "models_sae").glob("*.ttl")) == []
+
+
+def test_gpads2gocams_converts_a_model_with_an_obsolete_term(runner, tmp_path):
+    # GO:0016458 is obsolete without a replacement: the term of the original model is kept
+    args = _gpads2gocams_dirs(tmp_path, {"aaaa000000000001": ["MGI:MGI:1915834"]})
+    gpad = tmp_path / "gpad_sae" / "aaaa000000000001.gpad"
+    gpad.write_text(gpad.read_text().replace("GO:0003674", "GO:0016458"))
+    report = tmp_path / "results.tsv"
+
+    result = runner.invoke(gpads2gocams, args + ["-o", "tests/resources/obsolete.json", "--report", str(report)])
+
+    assert result.exit_code == 0, result.output
+    rows = [line.split("\t") for line in report.read_text().splitlines()]
+    assert rows[1] == ["aaaa000000000001", "converted", "1", "Obsolete term(s) kept: GO:0016458"]
+    from rdflib import Graph, URIRef
+    written = Graph().parse(str(tmp_path / "models_sae" / "aaaa000000000001.ttl"), format="turtle")
+    assert len(list(written.subjects(None, URIRef("http://purl.obolibrary.org/obo/GO_0016458")))) == 1

@@ -383,3 +383,52 @@ def test_contributor_curies_of_the_gpad_are_written_as_noctua_writes_them(dirs):
     assert len(by_subject) > 1  # individuals, evidence and axioms
     assert set(map(frozenset, by_subject.values())) == \
         {frozenset(["https://orcid.org/0000-0001-5831-7439", "GOC:zfin_curators"])}
+
+
+OBSOLETE_TERM = "GO:0016458"  # obsolete, no replacement, in tests/resources/obsolete.json
+
+
+def _config_with_obsolete_term(**config):
+    onto = OntologyFactory().create("tests/resources/go-binding.json")
+    onto.merge([OntologyFactory().create("tests/resources/ro-gp2term-20210723.json"),
+                OntologyFactory().create("tests/resources/obsolete.json")])
+    return assocparser.AssocParserConfig(ontology=onto, **config)
+
+
+def _convert_with(dirs, gpad, config):
+    return model_batch.convert_model_gpads([gpad], str(dirs.originals), str(dirs.target), config,
+                                           incomplete_dir=str(dirs.incomplete))
+
+
+def test_obsolete_term_fails_the_model_by_default(dirs):
+    gpad = dirs.add("5824c51a00000007", lines=[_gpad_line("MGI:MGI:1915834", "5824c51a00000007", term=OBSOLETE_TERM)])
+
+    [result] = _convert_with(dirs, gpad, _config_with_obsolete_term())
+
+    assert result.status == model_batch.STATUS_FAILED
+    assert "GORULE:0000020" in result.detail
+
+
+def test_obsolete_term_is_kept_in_the_model_when_the_parser_keeps_obsolete_classes(dirs):
+    gpad = dirs.add("5824c51a00000007", lines=[_gpad_line("MGI:MGI:1915834", "5824c51a00000007", term=OBSOLETE_TERM),
+                                              _gpad_line("MGI:MGI:1929608", "5824c51a00000007", term=OBSOLETE_TERM),
+                                              _gpad_line("MGI:MGI:1929608", "5824c51a00000007")])
+
+    [result] = _convert_with(dirs, gpad, _config_with_obsolete_term(keep_obsolete_classes=True))
+
+    assert (result.status, result.annotations) == (model_batch.STATUS_CONVERTED, 3)
+    assert result.detail == "Obsolete term(s) kept: GO:0016458"
+    written = Graph().parse(str(dirs.target / "5824c51a00000007.ttl"), format="turtle")
+    obsolete_class = URIRef("http://purl.obolibrary.org/obo/GO_0016458")
+    individuals = set(written.subjects(None, obsolete_class))
+    assert len(individuals) == 2
+    enabled_by = URIRef("http://purl.obolibrary.org/obo/RO_0002333")
+    assert all(list(written.objects(i, enabled_by)) for i in individuals)
+
+
+def test_converted_model_without_obsolete_terms_has_no_detail(dirs):
+    gpad = dirs.add("5824c51a00000007")
+
+    [result] = _convert_with(dirs, gpad, _config_with_obsolete_term(keep_obsolete_classes=True))
+
+    assert (result.status, result.detail) == (model_batch.STATUS_CONVERTED, "")
