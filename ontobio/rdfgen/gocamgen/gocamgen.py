@@ -570,7 +570,7 @@ class AssocGoCamModel(GoCamModel):
     ENABLES_O_RELATION_LOOKUP = {}
 
     def __init__(self, modeltitle, assocs: List[GoAssociation], config: AssocParserConfig=None, connection_relations=None, store=None, gpi_entities=None, model_id=None, modelstate=None, with_from_as_input=True,
-                 nest_repeated_extensions=True):
+                 nest_repeated_extensions=True, translate_extension_relations=True):
         GoCamModel.__init__(self, modeltitle, connection_relations, store, model_id=model_id, modelstate=modelstate)
         # True (MOD GPADs): an annotation with several occurs_in terms of one ontology is
         # split into one copy per term, and repeated occurs_in / part_of extensions are
@@ -578,6 +578,13 @@ class AssocGoCamModel(GoCamModel):
         # False (GPADs exported from a model): every extension is an edge of the
         # annotation's anchor node, as it was in the model.
         self.nest_repeated_extensions = nest_repeated_extensions
+        # True (MOD GPADs): an extension's relation is looked up by its label and may be
+        # replaced (transports_or_maintains_localization_of becomes has primary input,
+        # regulates_o_... and has_regulation_target are expanded); an extension whose
+        # relation is not found is left out.
+        # False (GPADs exported from a model): the relation is the model's own edge
+        # relation, so it is used as it is.
+        self.translate_extension_relations = translate_extension_relations
         self.ontology = config.ontology
         self.associations = collapsed_assoc.CollapsedAssociationSet(ontology=self.ontology, gpi_entities=gpi_entities,
                                                                     with_from_as_input=with_from_as_input)
@@ -717,6 +724,10 @@ class AssocGoCamModel(GoCamModel):
                             # Remove from intersection_extensions because this is now already translated
                             [intersection_extensions.remove(ext) for ext in nest_exts]
                     for rel in intersection_extensions:
+                        if not self.translate_extension_relations:
+                            ext_target_n = annot_subgraph.add_instance_of_class(str(rel.term))
+                            annot_subgraph.add_edge(annot_subgraph.get_anchor(), str(rel.relation), ext_target_n)
+                            continue
                         ext_relation = relations.lookup_uri(expand_uri_wrapper(str(rel.relation)), default="")
                         if ext_relation == "":
                             # AttributeError: 'NoneType' object has no attribute 'replace'

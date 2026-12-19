@@ -561,3 +561,37 @@ def test_alternative_with_froms_of_one_line_never_share_an_edge(per_gene):
     assert _evidence_per_axiom(model) == [1, 1]
     withs = sorted(str(o) for o in model.graph.objects(None, URIRef("http://geneontology.org/lego/evidence-with")))
     assert withs == ["MGI:MGI:1915835", "MGI:MGI:1929608"]
+
+
+def _edges(model, relation_curie):
+    return _typed_edges(model, URIRef(OBO + relation_curie.replace(":", "_")))
+
+
+@pytest.mark.parametrize("relation", [
+    "RO:0002297",  # results in formation of: its label is not in the relation lookup's RO, so it used to be dropped
+    "RO:0002313",  # transports or maintains localization of: used to become RO:0004009 (has primary input)
+    "RO:0002233",
+    "RO:0004009",
+])
+def test_model_from_model_id_keeps_the_extension_relation_as_given(relation):
+    assocs = _extension_assocs("{}(EMAPA:16894)".format(relation))
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model_from_model_id("random_model_4", assocs, nquads=True)
+
+    assert model is not None, builder.errors.errors
+    assert _edges(model, relation) == [("GO:0004672", "EMAPA:16894")]
+    other = {"RO:0002297", "RO:0002313", "RO:0002233", "RO:0004009"} - {relation}
+    assert [_edges(model, r) for r in sorted(other)] == [[], [], []]
+
+
+def test_per_gene_model_still_translates_the_extension_relation():
+    # The MOD-GPAD (per gene) translation is unchanged
+    assocs = _extension_assocs("RO:0002313(EMAPA:16894)")
+    builder = gocam_builder.GoCamBuilder(parser_config=PARSER_CONFIG, modelstate="test")
+
+    model = builder.make_model("MGI:MGI:1915834", assocs, nquads=True)
+
+    assert model is not None, builder.errors.errors
+    assert _edges(model, "RO:0004009") == [("GO:0004672", "EMAPA:16894")]
+    assert _edges(model, "RO:0002313") == []

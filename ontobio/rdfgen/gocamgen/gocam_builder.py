@@ -109,7 +109,7 @@ class GoCamBuilder:
         # and their extensions are the edges of the annotation's own node: put each one
         # back there, without splitting or nesting repeated occurs_in / part_of.
         model = self._translate(model_id, model_title, assocs, with_from_as_input=False,
-                                nest_repeated_extensions=False)
+                                nest_repeated_extensions=False, translate_extension_relations=False)
         if self.model_annotations is not None:
             self.replace_model_annotations(model)
         if self.model_comment:
@@ -125,7 +125,7 @@ class GoCamBuilder:
         model.declare_annotation_editor_sae()
 
     def _translate(self, model_id: str, model_title: str, assocs: List[GoAssociation], with_from_as_input=True,
-                   nest_repeated_extensions=True):
+                   nest_repeated_extensions=True, translate_extension_relations=True):
         model = AssocGoCamModel(model_title,
                                 assocs,
                                 config=self.config,
@@ -134,7 +134,8 @@ class GoCamBuilder:
                                 model_id=model_id,
                                 modelstate=self.modelstate,
                                 with_from_as_input=with_from_as_input,
-                                nest_repeated_extensions=nest_repeated_extensions)
+                                nest_repeated_extensions=nest_repeated_extensions,
+                                translate_extension_relations=translate_extension_relations)
         model.go_aspector = self.aspector  # TODO: Grab aspect from ontology node
         model.translate()
 
